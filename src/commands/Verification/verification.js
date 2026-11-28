@@ -8,6 +8,7 @@ import { logger } from '../../utils/logger.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { getWelcomeConfig } from '../../utils/database.js';
 import verificationDashboard from './modules/verification_dashboard.js';
+import { buildVerificationPanel, isValidBannerUrl } from '../../utils/verificationPanel.js';
 
 export default {
     data: new SlashCommandBuilder()
@@ -42,6 +43,19 @@ export default {
                         .setName("button_text")
                         .setDescription("Text for the verification button")
                         .setMaxLength(80)
+                        .setRequired(false)
+                )
+                .addStringOption(option =>
+                    option
+                        .setName("banner_url")
+                        .setDescription("Link to an image shown as a banner on the verification embed")
+                        .setMaxLength(500)
+                        .setRequired(false)
+                )
+                .addBooleanOption(option =>
+                    option
+                        .setName("captcha")
+                        .setDescription("Require a captcha before verifying (default: on)")
                         .setRequired(false)
                 )
         )
@@ -102,7 +116,18 @@ async function handleSetup(interaction, guild, client) {
     const verifiedRole = interaction.options.getRole("verified_role");
     const message = interaction.options.getString("message") || botConfig.verification.defaultMessage;
     const buttonText = interaction.options.getString("button_text") || botConfig.verification.defaultButtonText;
+    const bannerUrl = interaction.options.getString("banner_url")?.trim() || null;
+    const captchaEnabled = interaction.options.getBoolean("captcha") ?? true;
     const botMember = guild.members.me;
+
+    if (bannerUrl && !isValidBannerUrl(bannerUrl)) {
+        throw createError(
+            'Invalid banner URL',
+            ErrorTypes.VALIDATION,
+            'The banner must be a link starting with **https://** that points to an image.',
+            { expected: true }
+        );
+    }
 
     if (!botMember) {
         throw createError(
@@ -181,32 +206,19 @@ async function handleSetup(interaction, guild, client) {
 
     await InteractionHelper.safeDefer(interaction);
 
-    const verifyEmbed = createEmbed({
-        title: "Server Verification",
-        description: message,
-        color: getColor('success')
-    });
-
-    const verifyButton = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setCustomId("verify_user")
-            .setLabel(buttonText)
-            .setStyle(ButtonStyle.Success)
-            .setEmoji("✅")
-    );
-
-    const verifyMessage = await verificationChannel.send({
-        embeds: [verifyEmbed],
-        components: [verifyButton]
-    });
+    const panelSettings = { message, buttonText, banner: bannerUrl };
+    const verifyMessage = await verificationChannel.send(buildVerificationPanel(panelSettings));
 
     guildConfig.verification = {
+        ...(guildConfig.verification || {}),
         enabled: true,
         channelId: verificationChannel.id,
         messageId: verifyMessage.id,
         roleId: verifiedRole.id,
         message: message,
-        buttonText: buttonText
+        buttonText: buttonText,
+        captcha: captchaEnabled,
+        banner: bannerUrl
     };
 
     await setGuildConfig(client, guild.id, guildConfig);
@@ -217,7 +229,9 @@ async function handleSetup(interaction, guild, client) {
             [
                 `Channel: ${verificationChannel}`,
                 `Verified Role: ${verifiedRole}`,
-                `Button Text: ${buttonText}`
+                `Button Text: ${buttonText}`,
+                `Captcha: ${captchaEnabled ? 'On' : 'Off'}`,
+                `Banner: ${bannerUrl ? 'Set' : 'None'}`
             ].join('\n')
         )]
     });

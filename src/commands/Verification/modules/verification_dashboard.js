@@ -27,6 +27,7 @@ import {
     formatPanelStatusField,
 } from '../../../utils/panelStatus.js';
 import { startDashboardSession } from '../../../utils/dashboardSession.js';
+import { buildVerificationPanel, isValidBannerUrl } from '../../../utils/verificationPanel.js';
 
 async function updateLivePanel(guild, cfg) {
     if (!cfg.channelId || !cfg.messageId) return;
@@ -36,20 +37,7 @@ async function updateLivePanel(guild, cfg) {
         const msg = await channel.messages.fetch(cfg.messageId).catch(() => null);
         if (!msg) return;
 
-        const verifyEmbed = new EmbedBuilder()
-            .setTitle('Server Verification')
-            .setDescription(cfg.message || botConfig.verification.defaultMessage)
-            .setColor(getColor('success'));
-
-        const verifyButton = new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-                .setCustomId('verify_user')
-                .setLabel(cfg.buttonText || botConfig.verification.defaultButtonText)
-                .setStyle(ButtonStyle.Success)
-                .setEmoji('✅'),
-        );
-
-        await msg.edit({ embeds: [verifyEmbed], components: [verifyButton] });
+        await msg.edit(buildVerificationPanel(cfg));
     } catch (error) {
         logger.warn('Could not update live verification panel:', error.message);
     }
@@ -74,7 +62,8 @@ function buildDashboardEmbed(cfg, guild, verifiedUserCount = 0, conflictSummary 
             { name: 'System Status', value: cfg.enabled !== false ? 'Enabled' : 'Disabled', inline: true },
             { name: 'Button Text', value: `\`${buttonText}\``, inline: true },
             { name: 'Verified Users', value: `${verifiedUserCount} users`, inline: true },
-            { name: '\u200B', value: '\u200B', inline: true },
+            { name: 'Captcha', value: cfg.captcha !== false ? 'On' : 'Off', inline: true },
+            { name: 'Banner', value: isValidBannerUrl(cfg.banner) ? `[View banner](${cfg.banner})` : '`None`', inline: true },
             { name: 'Verification Message', value: msgPreview, inline: false },
         );
 
@@ -112,6 +101,16 @@ function buildSelectMenu(guildId) {
                 .setDescription('Change the label on the verify button')
                 .setValue('button_text')
                 .setEmoji('🔘'),
+            new StringSelectMenuOptionBuilder()
+                .setLabel('Edit Banner')
+                .setDescription('Set or remove the banner image on the verification panel')
+                .setValue('banner')
+                .setEmoji('🖼️'),
+            new StringSelectMenuOptionBuilder()
+                .setLabel('Toggle Captcha')
+                .setDescription('Turn the captcha requirement on or off')
+                .setValue('captcha')
+                .setEmoji('🔐'),
         );
 }
 
@@ -155,20 +154,7 @@ async function repostVerificationPanel(guild, cfg) {
         );
     }
 
-    const verifyEmbed = new EmbedBuilder()
-        .setTitle('Server Verification')
-        .setDescription(cfg.message || botConfig.verification.defaultMessage)
-        .setColor(getColor('success'));
-
-    const verifyButton = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setCustomId('verify_user')
-            .setLabel(cfg.buttonText || botConfig.verification.defaultButtonText)
-            .setStyle(ButtonStyle.Success)
-            .setEmoji('✅'),
-    );
-
-    return channel.send({ embeds: [verifyEmbed], components: [verifyButton] });
+    return channel.send(buildVerificationPanel(cfg));
 }
 
 async function refreshDashboard(rootInteraction, cfg, guildId, client) {
@@ -303,6 +289,12 @@ export default {
                             break;
                         case 'button_text':
                             await handleButtonText(selectInteraction, interaction, cfg, guildId, client);
+                            break;
+                        case 'banner':
+                            await handleBanner(selectInteraction, interaction, cfg, guildId, client);
+                            break;
+                        case 'captcha':
+                            await handleCaptchaToggle(selectInteraction, interaction, cfg, guildId, client);
                             break;
                     }
                 },
@@ -451,20 +443,7 @@ async function handleChannel(selectInteraction, rootInteraction, cfg, guildId, c
 
         if (cfg.enabled !== false) {
             try {
-                const verifyEmbed = new EmbedBuilder()
-                    .setTitle('Server Verification')
-                    .setDescription(cfg.message || botConfig.verification.defaultMessage)
-                    .setColor(getColor('success'));
-
-                const verifyButton = new ActionRowBuilder().addComponents(
-                    new ButtonBuilder()
-                        .setCustomId('verify_user')
-                        .setLabel(cfg.buttonText || botConfig.verification.defaultButtonText)
-                        .setStyle(ButtonStyle.Success)
-                        .setEmoji('✅'),
-                );
-
-                const newMsg = await newChannel.send({ embeds: [verifyEmbed], components: [verifyButton] });
+                const newMsg = await newChannel.send(buildVerificationPanel(cfg));
                 cfg.messageId = newMsg.id;
             } catch (error) {
                 logger.warn('Could not post verification panel in new channel:', error.message);
@@ -665,5 +644,88 @@ async function handleButtonText(selectInteraction, rootInteraction, cfg, guildId
     } catch (error) {
         logger.error('Error in handleButtonText:', error);
         
+    }
+}
+
+async function handleBanner(selectInteraction, rootInteraction, cfg, guildId, client) {
+    try {
+        const modal = new ModalBuilder()
+            .setCustomId('verif_cfg_banner')
+            .setTitle('Edit Verification Banner')
+            .addComponents(
+                new ActionRowBuilder().addComponents(
+                    new TextInputBuilder()
+                        .setCustomId('banner_input')
+                        .setLabel('Image link (leave empty to remove the banner)')
+                        .setStyle(TextInputStyle.Short)
+                        .setValue(cfg.banner || '')
+                        .setPlaceholder('https://i.imgur.com/example.png')
+                        .setMaxLength(500)
+                        .setRequired(false),
+                ),
+            );
+
+        await selectInteraction.showModal(modal);
+
+        const submitted = await selectInteraction
+            .awaitModalSubmit({
+                filter: i =>
+                    i.customId === 'verif_cfg_banner' && i.user.id === selectInteraction.user.id,
+                time: 120_000,
+            })
+            .catch(() => null);
+
+        if (!submitted) return;
+
+        const value = submitted.fields.getTextInputValue('banner_input').trim();
+
+        if (value && !isValidBannerUrl(value)) {
+            await submitted.reply({
+                embeds: [successEmbed('Banner Not Changed', 'That is not a valid link. It must start with **https://** and point to an image.')],
+                flags: MessageFlags.Ephemeral,
+            });
+            return;
+        }
+
+        cfg.banner = value || null;
+
+        const latestConfig = await getGuildConfig(client, guildId);
+        latestConfig.verification = cfg;
+        await setGuildConfig(client, guildId, latestConfig);
+
+        await updateLivePanel(rootInteraction.guild, cfg);
+
+        await submitted.reply({
+            embeds: [successEmbed(
+                cfg.banner ? 'Banner Updated' : 'Banner Removed',
+                cfg.banner ? 'The verification panel now shows your banner.' : 'The banner was removed from the verification panel.',
+            )],
+            flags: MessageFlags.Ephemeral,
+        });
+
+        await refreshDashboard(rootInteraction, cfg, guildId, client);
+    } catch (error) {
+        logger.error('Error in handleBanner:', error);
+    }
+}
+
+async function handleCaptchaToggle(selectInteraction, rootInteraction, cfg, guildId, client) {
+    try {
+        await selectInteraction.deferUpdate();
+
+        cfg.captcha = cfg.captcha === false;
+
+        const latestConfig = await getGuildConfig(client, guildId);
+        latestConfig.verification = cfg;
+        await setGuildConfig(client, guildId, latestConfig);
+
+        await selectInteraction.followUp({
+            embeds: [successEmbed('Captcha Updated', `Captcha is now **${cfg.captcha ? 'on' : 'off'}**.`)],
+            flags: MessageFlags.Ephemeral,
+        });
+
+        await refreshDashboard(rootInteraction, cfg, guildId, client);
+    } catch (error) {
+        logger.error('Error in handleCaptchaToggle:', error);
     }
 }
