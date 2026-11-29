@@ -1,4 +1,5 @@
 import { Events } from 'discord.js';
+import { handleStickyMessage } from '../services/stickyService.js';
 import { logger } from '../utils/logger.js';
 import { getLevelingConfig, getUserLevelData } from '../services/leveling/leveling.js';
 import { addXp } from '../services/leveling/xpSystem.js';
@@ -26,6 +27,12 @@ export default {
   name: Events.MessageCreate,
   async execute(message, client) {
     try {
+      if (message.guild && message.author.id !== client.user?.id) {
+        handleStickyMessage(message, client).catch((error) => {
+          logger.warn('Sticky message handler failed:', error);
+        });
+      }
+
       if (message.author.bot || !message.guild) return;
 
       logger.debug(`Message received from ${message.author.tag}: ${message.content}`);

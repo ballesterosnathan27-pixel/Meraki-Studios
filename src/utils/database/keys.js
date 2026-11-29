@@ -8,6 +8,10 @@ export const getGuildBirthdaysKey = (guildId) => `guild:${guildId}:birthdays`;
 export const getBirthdayLeftBackupKey = (guildId) => `guild:${guildId}:birthdays:left`;
 export const getBirthdayTrackingKey = (guildId) => `guild:${guildId}:birthdays:tracking`;
 
+export function getStickiesKey(guildId) {
+    return `guild:${guildId}:stickies`;
+}
+
 export function getSuggestionKey(guildId, suggestionId) {
     return `guild:${guildId}:suggestions:${suggestionId}`;
 }

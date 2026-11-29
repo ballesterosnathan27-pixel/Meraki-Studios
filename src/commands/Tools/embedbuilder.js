@@ -18,10 +18,11 @@ import {
     RadioGroupBuilder,
 } from 'discord.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
-import { successEmbed } from '../../utils/embeds.js';
+import { successEmbed, infoEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
 import { TitanBotError, replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getColor } from '../../config/bot.js';
+import { setSticky } from '../../services/stickyService.js';
 
 const MAX_FIELDS = 25;
 const IDLE_TIMEOUT = 900_000; 
@@ -926,6 +927,55 @@ async function handleReorderFields(selectInteraction, rootInteraction, state) {
     });
 }
 
+async function askStickyChoice(chanInter, rootInteraction, channel) {
+    const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('eb_post_plain')
+            .setLabel('Post Normally')
+            .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+            .setCustomId('eb_post_sticky')
+            .setEmoji('📌')
+            .setLabel('Post & Stick to Bottom')
+            .setStyle(ButtonStyle.Primary),
+    );
+
+    await chanInter.followUp({
+        embeds: [
+            new EmbedBuilder()
+                .setTitle('Stick this embed?')
+                .setDescription(
+                    `Do you want this embed to **stick to the bottom** of ${channel}?\n` +
+                    'A sticky embed is re-posted below new messages so it stays visible. ' +
+                    'Remove it later with `/sticky remove`.',
+                )
+                .setColor(getColor('info')),
+        ],
+        components: [row],
+        flags: MessageFlags.Ephemeral,
+    });
+
+    return await new Promise(resolve => {
+        const choiceCollector = rootInteraction.channel.createMessageComponentCollector({
+            componentType: ComponentType.Button,
+            filter: i =>
+                i.user.id === chanInter.user.id &&
+                (i.customId === 'eb_post_plain' || i.customId === 'eb_post_sticky'),
+            time: 60_000,
+            max: 1,
+        });
+
+        choiceCollector.on('collect', async choiceInter => {
+            await choiceInter.deferUpdate().catch(() => {});
+            resolve(choiceInter.customId === 'eb_post_sticky' ? 'sticky' : 'plain');
+        });
+
+        choiceCollector.on('end', (collected) => {
+            if (collected.size === 0) resolve(null);
+        });
+    });
+}
+
 async function handlePostEmbed(selectInteraction, rootInteraction, state, guild) {
     if (
         !state.title &&
@@ -992,6 +1042,33 @@ async function handlePostEmbed(selectInteraction, rootInteraction, state, guild)
 
         if (finalEmbed.data.description === '*(Empty — use the menu below to add content)*') {
             finalEmbed.setDescription(null);
+        }
+
+        const choice = await askStickyChoice(chanInter, rootInteraction, channel);
+        if (!choice) {
+            await chanInter.followUp({
+                embeds: [infoEmbed('Post Cancelled', 'No option was chosen in time, so the embed was not posted.')],
+                flags: MessageFlags.Ephemeral,
+            });
+            return;
+        }
+
+        if (choice === 'sticky') {
+            await setSticky(guild.client, {
+                channel,
+                type: 'embed',
+                embed: finalEmbed.toJSON(),
+                createdBy: chanInter.user.id,
+            });
+
+            await chanInter.followUp({
+                embeds: [successEmbed(
+                    'Embed Sent & Stuck',
+                    `Your embed has been posted to ${channel} and stuck to the bottom.\nUse \`/sticky remove\` to unstick it.`,
+                )],
+                flags: MessageFlags.Ephemeral,
+            });
+            return;
         }
 
         await channel.send({ embeds: [finalEmbed] });

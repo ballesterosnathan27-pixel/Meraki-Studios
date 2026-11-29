@@ -1,4 +1,5 @@
 import { Events } from 'discord.js';
+import { isStickyMessage } from '../services/stickyService.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 import { logger } from '../utils/logger.js';
 import { getReactionRoleMessage, deleteReactionRoleMessage } from '../services/reactionRoleService.js';
@@ -13,6 +14,8 @@ export default {
   async execute(message) {
     try {
       if (!message.guild) return;
+
+      if (isStickyMessage(message.guild.id, message.channelId, message.id)) return;
 
       try {
         const reactionRoleData = await getReactionRoleMessage(message.client, message.guild.id, message.id);
