@@ -1,6 +1,7 @@
 // stickyService.js — "sticky" messages that stay at the bottom of a channel
 
 import { EmbedBuilder } from 'discord.js';
+import { createEmbed } from '../utils/embeds.js';
 import { getFromDb, setInDb } from '../utils/database/wrapper.js';
 import { getStickiesKey } from '../utils/database/keys.js';
 import { Mutex } from '../utils/mutex.js';
@@ -42,14 +43,24 @@ async function persist(guildId) {
 }
 
 /**
- * What gets posted for a sticky. Mentions are rendered but never ping,
- * so re-posting a sticky doesn't notify people over and over.
+ * What gets posted for a sticky. Everything is sent as an embed:
+ *  - 'embed' stickies (from /embedbuilder) use the saved embed as-is
+ *  - 'text' stickies (from /sticky message and /send message) are wrapped in a styled embed
+ * Mentions are rendered but never ping, so re-posting doesn't notify people over and over.
  */
 function buildStickyPayload(record) {
     if (record.type === 'embed' && record.embed) {
         return { embeds: [new EmbedBuilder(record.embed)], allowedMentions: { parse: [] } };
     }
-    return { content: record.content, allowedMentions: { parse: [] } };
+
+    return {
+        embeds: [createEmbed({
+            title: '📌 Sticky Message',
+            description: record.content,
+            color: 'success',
+        })],
+        allowedMentions: { parse: [] },
+    };
 }
 
 /** Sync check used by the messageDelete logger so sticky re-posts don't spam audit logs. */

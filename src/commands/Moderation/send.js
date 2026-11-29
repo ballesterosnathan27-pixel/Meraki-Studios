@@ -114,6 +114,13 @@ export default {
             });
         }
 
+        if (sticky && !botPermissions.has(PermissionFlagsBits.EmbedLinks)) {
+            return replyUserError(interaction, {
+                type: ErrorTypes.PERMISSION,
+                message: `I need **Embed Links** in ${channel} to post a sticky message there.`,
+            });
+        }
+
         let sentMessage;
         if (sticky) {
             const result = await setSticky(client, {

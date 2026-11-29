@@ -171,10 +171,10 @@ export default {
             });
         }
 
-        if (!botPermissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+        if (!botPermissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks])) {
             return replyUserError(interaction, {
                 type: ErrorTypes.PERMISSION,
-                message: `I do not have permission to send messages in ${channel}.`,
+                message: `I need **View Channel**, **Send Messages** and **Embed Links** in ${channel} to post a sticky message there.`,
             });
         }
 
