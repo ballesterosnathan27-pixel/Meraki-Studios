@@ -88,6 +88,7 @@ export const commandAliases = {
     'weather': 'weather',
     'todo': 'todo',
     'report': 'report',
+    'suggestion': 'suggest',
     'userinfo': 'userinfo',
     'whois': 'userinfo',
     'ui': 'userinfo',

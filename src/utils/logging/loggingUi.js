@@ -110,6 +110,11 @@ export function createLoggingMainMenuSelect() {
           .setValue('set:reports')
           .setEmoji('🚨'),
         new StringSelectMenuOptionBuilder()
+          .setLabel('Set Suggestions Channel')
+          .setDescription('Member suggestions submitted via /suggest')
+          .setValue('set:suggestions')
+          .setEmoji('💡'),
+        new StringSelectMenuOptionBuilder()
           .setLabel('Clear Audit Channel')
           .setValue('clear:audit')
           .setEmoji('🗑️'),
@@ -120,6 +125,10 @@ export function createLoggingMainMenuSelect() {
         new StringSelectMenuOptionBuilder()
           .setLabel('Clear Reports Channel')
           .setValue('clear:reports')
+          .setEmoji('🗑️'),
+        new StringSelectMenuOptionBuilder()
+          .setLabel('Clear Suggestions Channel')
+          .setValue('clear:suggestions')
           .setEmoji('🗑️'),
         new StringSelectMenuOptionBuilder()
           .setLabel('Event Categories')

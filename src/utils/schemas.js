@@ -15,8 +15,9 @@ export const LoggingChannelsSchema = z
     audit: z.string().nullable().optional(),
     applications: z.string().nullable().optional(),
     reports: z.string().nullable().optional(),
+    suggestions: z.string().nullable().optional(),
   })
-  .default({ audit: null, applications: null, reports: null });
+  .default({ audit: null, applications: null, reports: null, suggestions: null });
 
 export const LoggingConfigSchema = z
   .object({
@@ -53,10 +54,6 @@ const VerificationConfigSchema = z
     roleId: z.string().optional(),
     message: z.string().optional(),
     buttonText: z.string().default('Verify'),
-    title: z.string().optional(),
-    captcha: z.boolean().optional(),
-    banner: z.string().nullable().optional(),
-    footerImage: z.string().nullable().optional(),
     autoVerify: AutoVerifyConfigSchema
   })
   .optional();
@@ -106,7 +103,7 @@ export const EconomyDataSchema = z
 
 const DEFAULT_LOGGING = {
   enabled: false,
-  channels: { audit: null, applications: null, reports: null },
+  channels: { audit: null, applications: null, reports: null, suggestions: null },
   ignore: { users: [], channels: [] },
   enabledEvents: {},
 };
@@ -133,6 +130,8 @@ function migrateLoggingConfig(raw = {}, legacy = {}) {
     reportChannelId ??
     null;
 
+  const suggestionsChannel = base.channels?.suggestions ?? null;
+
   const ignore = {
     users: base.ignore?.users ?? logIgnore?.users ?? [],
     channels: base.ignore?.channels ?? logIgnore?.channels ?? [],
@@ -155,6 +154,7 @@ function migrateLoggingConfig(raw = {}, legacy = {}) {
       audit: auditChannel,
       applications: applicationsChannel,
       reports: reportsChannel,
+      suggestions: suggestionsChannel,
     },
     ignore,
     enabledEvents: base.enabledEvents ?? {},

@@ -15,6 +15,7 @@ export {
 export {
     getGuildConfigKey,
     getGuildBirthdaysKey,
+    getSuggestionKey,
     getBirthdayLeftBackupKey,
     getBirthdayTrackingKey,
     getTicketKey,
