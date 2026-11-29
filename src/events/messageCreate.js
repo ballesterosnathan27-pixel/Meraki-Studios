@@ -27,7 +27,7 @@ export default {
   name: Events.MessageCreate,
   async execute(message, client) {
     try {
-      if (message.guild && message.author.id !== client.user?.id) {
+      if (message.guild) {
         handleStickyMessage(message, client).catch((error) => {
           logger.warn('Sticky message handler failed:', error);
         });
