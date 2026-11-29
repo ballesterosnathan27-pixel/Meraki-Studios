@@ -53,6 +53,7 @@ const VerificationConfigSchema = z
     roleId: z.string().optional(),
     message: z.string().optional(),
     buttonText: z.string().default('Verify'),
+    title: z.string().optional(),
     captcha: z.boolean().optional(),
     banner: z.string().nullable().optional(),
     autoVerify: AutoVerifyConfigSchema

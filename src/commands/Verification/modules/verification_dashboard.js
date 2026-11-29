@@ -27,7 +27,7 @@ import {
     formatPanelStatusField,
 } from '../../../utils/panelStatus.js';
 import { startDashboardSession } from '../../../utils/dashboardSession.js';
-import { buildVerificationPanel, isValidBannerUrl } from '../../../utils/verificationPanel.js';
+import { buildVerificationPanel, isValidBannerUrl, cleanTitle, DEFAULT_TITLE } from '../../../utils/verificationPanel.js';
 
 async function updateLivePanel(guild, cfg) {
     if (!cfg.channelId || !cfg.messageId) return;
@@ -37,7 +37,19 @@ async function updateLivePanel(guild, cfg) {
         const msg = await channel.messages.fetch(cfg.messageId).catch(() => null);
         if (!msg) return;
 
-        await msg.edit(buildVerificationPanel(cfg));
+        try {
+            await msg.edit(buildVerificationPanel(cfg, { forEdit: true }));
+        } catch (editError) {
+            // The old embed-style panel could not be converted: post a fresh panel and remove the old one.
+            logger.warn('Could not edit verification panel, reposting instead:', editError.message);
+            const newMsg = await channel.send(buildVerificationPanel(cfg));
+            await msg.delete().catch(() => null);
+
+            cfg.messageId = newMsg.id;
+            const latest = await getGuildConfig(guild.client, guild.id);
+            latest.verification = { ...(latest.verification || {}), messageId: newMsg.id };
+            await setGuildConfig(guild.client, guild.id, latest);
+        }
     } catch (error) {
         logger.warn('Could not update live verification panel:', error.message);
     }
@@ -60,6 +72,7 @@ function buildDashboardEmbed(cfg, guild, verifiedUserCount = 0, conflictSummary 
             { name: 'Verification Channel', value: channel, inline: true },
             { name: 'Verified Role', value: role, inline: true },
             { name: 'System Status', value: cfg.enabled !== false ? 'Enabled' : 'Disabled', inline: true },
+            { name: 'Panel Title', value: `\`${cleanTitle(cfg.title)}\``, inline: true },
             { name: 'Button Text', value: `\`${buttonText}\``, inline: true },
             { name: 'Verified Users', value: `${verifiedUserCount} users`, inline: true },
             { name: 'Captcha', value: cfg.captcha !== false ? 'On' : 'Off', inline: true },
@@ -101,6 +114,11 @@ function buildSelectMenu(guildId) {
                 .setDescription('Change the label on the verify button')
                 .setValue('button_text')
                 .setEmoji('🔘'),
+            new StringSelectMenuOptionBuilder()
+                .setLabel('Edit Title')
+                .setDescription('Change the title shown at the top of the verification panel')
+                .setValue('title')
+                .setEmoji('📝'),
             new StringSelectMenuOptionBuilder()
                 .setLabel('Edit Banner')
                 .setDescription('Set or remove the banner image on the verification panel')
@@ -289,6 +307,9 @@ export default {
                             break;
                         case 'button_text':
                             await handleButtonText(selectInteraction, interaction, cfg, guildId, client);
+                            break;
+                        case 'title':
+                            await handleTitle(selectInteraction, interaction, cfg, guildId, client);
                             break;
                         case 'banner':
                             await handleBanner(selectInteraction, interaction, cfg, guildId, client);
@@ -727,5 +748,54 @@ async function handleCaptchaToggle(selectInteraction, rootInteraction, cfg, guil
         await refreshDashboard(rootInteraction, cfg, guildId, client);
     } catch (error) {
         logger.error('Error in handleCaptchaToggle:', error);
+    }
+}
+
+async function handleTitle(selectInteraction, rootInteraction, cfg, guildId, client) {
+    try {
+        const modal = new ModalBuilder()
+            .setCustomId('verif_cfg_title')
+            .setTitle('Edit Verification Title')
+            .addComponents(
+                new ActionRowBuilder().addComponents(
+                    new TextInputBuilder()
+                        .setCustomId('title_input')
+                        .setLabel('Panel title (leave empty to reset)')
+                        .setStyle(TextInputStyle.Short)
+                        .setValue(cfg.title || DEFAULT_TITLE)
+                        .setPlaceholder(DEFAULT_TITLE)
+                        .setMaxLength(100)
+                        .setRequired(false),
+                ),
+            );
+
+        await selectInteraction.showModal(modal);
+
+        const submitted = await selectInteraction
+            .awaitModalSubmit({
+                filter: i =>
+                    i.customId === 'verif_cfg_title' && i.user.id === selectInteraction.user.id,
+                time: 120_000,
+            })
+            .catch(() => null);
+
+        if (!submitted) return;
+
+        cfg.title = cleanTitle(submitted.fields.getTextInputValue('title_input'));
+
+        const latestConfig = await getGuildConfig(client, guildId);
+        latestConfig.verification = cfg;
+        await setGuildConfig(client, guildId, latestConfig);
+
+        await updateLivePanel(rootInteraction.guild, cfg);
+
+        await submitted.reply({
+            embeds: [successEmbed('Title Updated', `The verification panel title is now **${cfg.title}**.`)],
+            flags: MessageFlags.Ephemeral,
+        });
+
+        await refreshDashboard(rootInteraction, cfg, guildId, client);
+    } catch (error) {
+        logger.error('Error in handleTitle:', error);
     }
 }
