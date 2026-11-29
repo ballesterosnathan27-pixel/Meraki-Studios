@@ -1,5 +1,8 @@
 // stickyService.js — "sticky" messages that stay at the bottom of a channel
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { EmbedBuilder } from 'discord.js';
 import { createEmbed } from '../utils/embeds.js';
 import { getFromDb, setInDb } from '../utils/database/wrapper.js';
@@ -15,6 +18,23 @@ const STICKY_COLOR = 0xFEDE00;
 
 /** Name of the webhook the bot creates in a channel to post stickies as their own sender. */
 const WEBHOOK_NAME = 'Sticky Messages';
+
+/** The Meraki logo used as the sticky sender's profile picture (src/assets/sticky-avatar.png). */
+const AVATAR_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'sticky-avatar.png');
+let avatarBuffer;          // undefined = not read yet, null = file missing
+const avatarSynced = new Set(); // webhook ids that already have the logo as their picture
+
+function loadStickyAvatar() {
+    if (avatarBuffer === undefined) {
+        try {
+            avatarBuffer = fs.readFileSync(AVATAR_PATH);
+        } catch (error) {
+            avatarBuffer = null;
+            logger.warn('Sticky avatar file not found, using the bot profile picture instead', { path: AVATAR_PATH, error: error?.message });
+        }
+    }
+    return avatarBuffer;
+}
 
 const webhookCache = new Map(); // channelId -> Webhook
 const loaded = new Map();   // guildId -> { [channelId]: record }
@@ -104,11 +124,27 @@ async function getStickyWebhook(client, channel) {
             && (h.owner?.id === client.user.id || h.applicationId === client.user.id),
         );
 
+        const logo = loadStickyAvatar();
+
         if (!hook) {
             hook = await channel.createWebhook({
                 name: WEBHOOK_NAME,
+                ...(logo ? { avatar: logo } : {}),
                 reason: 'Posts sticky messages as their own sender',
             });
+            if (logo) avatarSynced.add(hook.id);
+        } else if (logo && !avatarSynced.has(hook.id)) {
+            // Older webhooks were made without the logo: set it once.
+            try {
+                await hook.edit({ avatar: logo, reason: 'Use the Meraki logo for sticky messages' });
+                avatarSynced.add(hook.id);
+            } catch (error) {
+                logger.warn('Could not set the logo on the sticky webhook, using the bot profile picture instead', {
+                    channelId: channel.id,
+                    error: error?.message,
+                    code: error?.code,
+                });
+            }
         }
 
         webhookCache.set(channel.id, hook);
@@ -133,8 +169,9 @@ function stickySenderName(guild) {
     return cleaned.length >= 2 ? cleaned : 'Sticky';
 }
 
-function stickySenderAvatar(client, guild) {
-    return guild?.iconURL?.({ extension: 'png', size: 256 }) ?? client.user.displayAvatarURL();
+/** Fallback picture (only used if the logo could not be applied): the bot's own profile picture, never the server icon. */
+function stickySenderAvatar(client) {
+    return client.user.displayAvatarURL({ extension: 'png', size: 256 });
 }
 
 /**
@@ -150,7 +187,8 @@ async function postStickyMessage(client, channel, record) {
             const message = await hook.send({
                 ...payload,
                 username: stickySenderName(channel.guild),
-                avatarURL: stickySenderAvatar(client, channel.guild),
+                // When the logo is set on the webhook itself, don't override it per message.
+                ...(avatarSynced.has(hook.id) ? {} : { avatarURL: stickySenderAvatar(client) }),
             });
             return { message, webhookId: hook.id };
         } catch (error) {
