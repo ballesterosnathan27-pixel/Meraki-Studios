@@ -59,6 +59,13 @@ export default {
                         .setMaxLength(500)
                         .setRequired(false)
                 )
+                .addStringOption(option =>
+                    option
+                        .setName("footer_image_url")
+                        .setDescription("Link to an image shown below the verify button")
+                        .setMaxLength(500)
+                        .setRequired(false)
+                )
                 .addBooleanOption(option =>
                     option
                         .setName("captcha")
@@ -125,8 +132,18 @@ async function handleSetup(interaction, guild, client) {
     const buttonText = interaction.options.getString("button_text") || botConfig.verification.defaultButtonText;
     const title = cleanTitle(interaction.options.getString("title"));
     const bannerUrl = interaction.options.getString("banner_url")?.trim() || null;
+    const footerImageUrl = interaction.options.getString("footer_image_url")?.trim() || null;
     const captchaEnabled = interaction.options.getBoolean("captcha") ?? true;
     const botMember = guild.members.me;
+
+    if (footerImageUrl && !isValidBannerUrl(footerImageUrl)) {
+        throw createError(
+            'Invalid footer image URL',
+            ErrorTypes.VALIDATION,
+            'The footer image must be a link starting with **https://** that points to an image.',
+            { expected: true }
+        );
+    }
 
     if (bannerUrl && !isValidBannerUrl(bannerUrl)) {
         throw createError(
@@ -214,7 +231,7 @@ async function handleSetup(interaction, guild, client) {
 
     await InteractionHelper.safeDefer(interaction);
 
-    const panelSettings = { title, message, buttonText, banner: bannerUrl };
+    const panelSettings = { title, message, buttonText, banner: bannerUrl, footerImage: footerImageUrl };
     const verifyMessage = await verificationChannel.send(buildVerificationPanel(panelSettings));
 
     guildConfig.verification = {
@@ -227,7 +244,8 @@ async function handleSetup(interaction, guild, client) {
         message: message,
         buttonText: buttonText,
         captcha: captchaEnabled,
-        banner: bannerUrl
+        banner: bannerUrl,
+        footerImage: footerImageUrl
     };
 
     await setGuildConfig(client, guild.id, guildConfig);
@@ -241,7 +259,8 @@ async function handleSetup(interaction, guild, client) {
                 `Title: ${title}`,
                 `Button Text: ${buttonText}`,
                 `Captcha: ${captchaEnabled ? 'On' : 'Off'}`,
-                `Banner: ${bannerUrl ? 'Set' : 'None'}`
+                `Banner: ${bannerUrl ? 'Set' : 'None'}`,
+                `Footer Image: ${footerImageUrl ? 'Set' : 'None'}`
             ].join('\n')
         )]
     });

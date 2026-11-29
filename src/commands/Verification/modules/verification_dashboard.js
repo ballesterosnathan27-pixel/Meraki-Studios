@@ -77,6 +77,7 @@ function buildDashboardEmbed(cfg, guild, verifiedUserCount = 0, conflictSummary 
             { name: 'Verified Users', value: `${verifiedUserCount} users`, inline: true },
             { name: 'Captcha', value: cfg.captcha !== false ? 'On' : 'Off', inline: true },
             { name: 'Banner', value: isValidBannerUrl(cfg.banner) ? `[View banner](${cfg.banner})` : '`None`', inline: true },
+            { name: 'Footer Image', value: isValidBannerUrl(cfg.footerImage) ? `[View image](${cfg.footerImage})` : '`None`', inline: true },
             { name: 'Verification Message', value: msgPreview, inline: false },
         );
 
@@ -123,6 +124,11 @@ function buildSelectMenu(guildId) {
                 .setLabel('Edit Banner')
                 .setDescription('Set or remove the banner image on the verification panel')
                 .setValue('banner')
+                .setEmoji('🖼️'),
+            new StringSelectMenuOptionBuilder()
+                .setLabel('Edit Footer Image')
+                .setDescription('Set or remove the image shown below the verify button')
+                .setValue('footer')
                 .setEmoji('🖼️'),
             new StringSelectMenuOptionBuilder()
                 .setLabel('Toggle Captcha')
@@ -313,6 +319,9 @@ export default {
                             break;
                         case 'banner':
                             await handleBanner(selectInteraction, interaction, cfg, guildId, client);
+                            break;
+                        case 'footer':
+                            await handleFooterImage(selectInteraction, interaction, cfg, guildId, client);
                             break;
                         case 'captcha':
                             await handleCaptchaToggle(selectInteraction, interaction, cfg, guildId, client);
@@ -797,5 +806,67 @@ async function handleTitle(selectInteraction, rootInteraction, cfg, guildId, cli
         await refreshDashboard(rootInteraction, cfg, guildId, client);
     } catch (error) {
         logger.error('Error in handleTitle:', error);
+    }
+}
+
+async function handleFooterImage(selectInteraction, rootInteraction, cfg, guildId, client) {
+    try {
+        const modal = new ModalBuilder()
+            .setCustomId('verif_cfg_footer')
+            .setTitle('Edit Footer Image')
+            .addComponents(
+                new ActionRowBuilder().addComponents(
+                    new TextInputBuilder()
+                        .setCustomId('footer_input')
+                        .setLabel('Image link (leave empty to remove)')
+                        .setStyle(TextInputStyle.Short)
+                        .setValue(cfg.footerImage || '')
+                        .setPlaceholder('https://i.imgur.com/example.png')
+                        .setMaxLength(500)
+                        .setRequired(false),
+                ),
+            );
+
+        await selectInteraction.showModal(modal);
+
+        const submitted = await selectInteraction
+            .awaitModalSubmit({
+                filter: i =>
+                    i.customId === 'verif_cfg_footer' && i.user.id === selectInteraction.user.id,
+                time: 120_000,
+            })
+            .catch(() => null);
+
+        if (!submitted) return;
+
+        const value = submitted.fields.getTextInputValue('footer_input').trim();
+
+        if (value && !isValidBannerUrl(value)) {
+            await submitted.reply({
+                embeds: [successEmbed('Footer Image Not Changed', 'That is not a valid link. It must start with **https://** and point to an image.')],
+                flags: MessageFlags.Ephemeral,
+            });
+            return;
+        }
+
+        cfg.footerImage = value || null;
+
+        const latestConfig = await getGuildConfig(client, guildId);
+        latestConfig.verification = cfg;
+        await setGuildConfig(client, guildId, latestConfig);
+
+        await updateLivePanel(rootInteraction.guild, cfg);
+
+        await submitted.reply({
+            embeds: [successEmbed(
+                cfg.footerImage ? 'Footer Image Updated' : 'Footer Image Removed',
+                cfg.footerImage ? 'The verification panel now shows your footer image below the button.' : 'The footer image was removed from the verification panel.',
+            )],
+            flags: MessageFlags.Ephemeral,
+        });
+
+        await refreshDashboard(rootInteraction, cfg, guildId, client);
+    } catch (error) {
+        logger.error('Error in handleFooterImage:', error);
     }
 }

@@ -56,6 +56,7 @@ const VerificationConfigSchema = z
     title: z.string().optional(),
     captcha: z.boolean().optional(),
     banner: z.string().nullable().optional(),
+    footerImage: z.string().nullable().optional(),
     autoVerify: AutoVerifyConfigSchema
   })
   .optional();

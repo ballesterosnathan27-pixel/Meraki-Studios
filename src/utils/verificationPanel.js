@@ -35,24 +35,28 @@ export function cleanTitle(value) {
 
 /**
  * Returns the payload for channel.send() or message.edit().
- * Layout (top to bottom): banner image, title, message text, verify button.
+ * Layout (top to bottom): banner image, line, title, message text, verify button, footer image.
  * Pass { forEdit: true } when editing an older panel that used the previous embed style.
  */
 export function buildVerificationPanel(cfg = {}, { forEdit = false } = {}) {
     const container = new ContainerBuilder().setAccentColor(getColor('success'));
 
+    // 1) Banner image on top, with a thin line under it
     if (isValidBannerUrl(cfg.banner)) {
         container.addMediaGalleryComponents(
             new MediaGalleryBuilder().addItems(
                 new MediaGalleryItemBuilder().setURL(cfg.banner.trim()),
             ),
         );
+        container.addSeparatorComponents(
+            new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small),
+        );
     }
 
     const title = cleanTitle(cfg.title);
     const message = cfg.message || botConfig.verification.defaultMessage;
     container.addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(`# ${title}\n${message}`),
+        new TextDisplayBuilder().setContent(`### ${title}\n${message}`),
     );
 
     container.addSeparatorComponents(
@@ -68,6 +72,18 @@ export function buildVerificationPanel(cfg = {}, { forEdit = false } = {}) {
                 .setEmoji('✅'),
         ),
     );
+
+    // 4) Optional footer image after the button
+    if (isValidBannerUrl(cfg.footerImage)) {
+        container.addSeparatorComponents(
+            new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small),
+        );
+        container.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems(
+                new MediaGalleryItemBuilder().setURL(cfg.footerImage.trim()),
+            ),
+        );
+    }
 
     const payload = {
         components: [container],
