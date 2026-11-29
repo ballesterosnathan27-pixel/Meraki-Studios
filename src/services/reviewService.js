@@ -32,7 +32,14 @@ const ACCENT_COLOR = 0xFEDE00;
  *   footer file: src/assets/review-footer.gif  (or .png / .webp / .jpg)
  */
 const BANNER_FALLBACK_URL = 'https://media.discordapp.net/attachments/1572073615560802426/1572540247382958210/Meraki_feedback.png?ex=6b0c957b&is=6b0b43fb&hm=1d11dfebcb111f7a07098f081392230a3a20c539cc40a5f4fdf4195e4f51b774&format=webp&quality=lossless';
-const FOOTER_FALLBACK_URL = 'https://media.discordapp.net/attachments/1571886706167119953/1572111175313920061/meraki_banner_black_2500x100.gif?ex=6b0d0020&is=6b0baea0&hm=7fc12571b7ba5f48d3ae0fc67e4436671989636d609252adc56b89e0e7adb5d3';
+const FOOTER_FALLBACK_URL = 'https://media.discordapp.net/attachments/1571886706167119953/1572110992803111022/meraki_banner_blue_2500x100.gif?ex=6b0cfff5&is=6b0bae75&hm=38361ac9dd7083bad3c9a67f654a298b3a508ff6b9b810b561c3bf7b8982458c';
+
+/**
+ * Custom emoji shown before "Customer Review". It must be an emoji the bot can use:
+ * either from this server, or from another server (then the bot needs the
+ * "Use External Emojis" permission in the review channel).
+ */
+const TITLE_EMOJI = '<:user:1576625688662909060>';
 
 /** Emojis on the vote buttons. */
 const UP_EMOJI = '⬆️';
@@ -164,7 +171,7 @@ export function buildReviewMessage({ review, user, votes = { up: 0, down: 0 } })
     const createdAt = review.created_at ? new Date(review.created_at) : new Date();
     const unix = Math.floor(createdAt.getTime() / 1000);
     const avatar = user?.displayAvatarURL?.({ extension: 'png', size: 256 }) ?? DEFAULT_AVATAR;
-    const reviewerMention = `<@${review.user_id}>`;
+    const customerName = String(user?.globalName ?? user?.username ?? 'Unknown').slice(0, 60);
 
     const banner = resolveImage('review-banner', ['png', 'webp', 'jpg', 'jpeg', 'gif'], BANNER_FALLBACK_URL);
     const footer = resolveImage('review-footer', ['gif', 'png', 'webp', 'jpg', 'jpeg'], FOOTER_FALLBACK_URL);
@@ -181,7 +188,7 @@ export function buildReviewMessage({ review, user, votes = { up: 0, down: 0 } })
 
     // 2. the review, with the customer's profile picture on the side
     const reviewText = [
-        '### Customer Review',
+        `### ${TITLE_EMOJI} Customer Review`,
         `**Designer:** ${review.designer ?? 'Unknown'}`,
         `**Rating:** ${stars} (${rating}/5)`,
         `**Review:** ${review.review}`,
@@ -193,11 +200,20 @@ export function buildReviewMessage({ review, user, votes = { up: 0, down: 0 } })
             .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatar)),
     );
 
-    // 3. who wrote it and when (Discord shows "2 days ago" and keeps it up to date)
-    container.addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(
-            `Review given by ${reviewerMention}\n\n**Reviewed**\n<t:${unix}:R>`,
-        ),
+    // 3. one row under the review: "Submitted 2 hours ago" on the left, the customer on the right.
+    //    (Discord has no side-by-side columns, so the customer sits in the right-hand slot as a
+    //    button that opens their profile. The time is Discord's own and keeps itself up to date.)
+    container.addSectionComponents(
+        new SectionBuilder()
+            .addTextDisplayComponents(
+                new TextDisplayBuilder().setContent(`**Submitted** <t:${unix}:R>`),
+            )
+            .setButtonAccessory(
+                new ButtonBuilder()
+                    .setLabel(`Customer: ${customerName}`)
+                    .setURL(`https://discord.com/users/${review.user_id}`)
+                    .setStyle(ButtonStyle.Link),
+            ),
     );
 
     // 4. up / down buttons with the vote counts
