@@ -7,7 +7,6 @@ import {
     fetchReviewer,
     getReview,
     getVoteCounts,
-    resolveDesignerInfo,
 } from '../../../services/reviewService.js';
 
 // Handles the up / down buttons under a customer review (customId: review_vote:<up|down>:<reviewId>).
@@ -51,9 +50,7 @@ export default {
         const user = await fetchReviewer(client, review.user_id);
 
         // The images stay attached to the message, so only the components are rebuilt.
-        const guild = interaction.guild ?? client.guilds.cache.get(review.guild_id);
-        const designers = await resolveDesignerInfo(guild, review.designer);
-        const { files, ...message } = buildReviewMessage({ review, user, votes, designers });
+        const { files, ...message } = buildReviewMessage({ review, user, votes });
 
         await interaction.editReply({
             ...message,

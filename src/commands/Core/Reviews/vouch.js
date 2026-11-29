@@ -9,7 +9,6 @@ import {
     buildReviewMessage,
     ensureReviewTables,
     extractMentionIds,
-    resolveDesignerInfo,
 } from '../../../services/reviewService.js';
 
 const STAR_CHOICES = [1, 2, 3, 4, 5].map(count => ({
@@ -220,8 +219,6 @@ export default {
 
             const { id: reviewId, created_at: createdAt } = result.rows[0];
 
-            const designers = await resolveDesignerInfo(interaction.guild, designer);
-
             // One message: banner, line, review, who/when, vote buttons, footer.
             const message = await interaction.channel.send(
                 buildReviewMessage({
@@ -235,7 +232,6 @@ export default {
                     },
                     user: interaction.user,
                     votes: { up: 0, down: 0 },
-                    designers,
                 })
             );
 

@@ -29,10 +29,10 @@ const ACCENT_COLOR = 0xFEDE00;
  * (permanent, recommended). If the files are not there, it falls back to the links below.
  * Discord upload links EXPIRE after a while, so please add the files to src/assets/.
  *   banner file: src/assets/review-banner.png  (or .webp / .jpg / .gif)
- *   footer file: src/assets/review-footer.gif  (or .png / .webp / .jpg)
+ *   footer file: src/assets/review-footer-black.gif  (or .png / .webp / .jpg)
  */
 const BANNER_FALLBACK_URL = 'https://media.discordapp.net/attachments/1572073615560802426/1572540247382958210/Meraki_feedback.png?ex=6b0c957b&is=6b0b43fb&hm=1d11dfebcb111f7a07098f081392230a3a20c539cc40a5f4fdf4195e4f51b774&format=webp&quality=lossless';
-const FOOTER_FALLBACK_URL = 'https://media.discordapp.net/attachments/1572073615560802426/1576621123636830371/review-footer.gif?ex=6b0d9658&is=6b0c44d8&hm=37adfaa55daf4d447adfca8296d72fe9479ebf20628f5e4d553b96daa3b47590';
+const FOOTER_FALLBACK_URL = 'https://media.discordapp.net/attachments/1571886706167119953/1572111175313920061/meraki_banner_black_2500x100.gif?ex=6b0d0020&is=6b0baea0&hm=7fc12571b7ba5f48d3ae0fc67e4436671989636d609252adc56b89e0e7adb5d3';
 
 /**
  * Custom emoji shown before "Customer Review". It must be an emoji the bot can use:
@@ -162,36 +162,6 @@ export function extractMentionIds(text) {
     return ids;
 }
 
-/**
- * Turns the saved designer text (e.g. "<@123> <@456>") into names + a profile link for the card.
- * Older reviews that stored plain text instead of pings still work.
- */
-export async function resolveDesignerInfo(guild, designerText) {
-    const ids = extractMentionIds(designerText);
-
-    if (ids.length === 0) {
-        const plain = String(designerText ?? '').trim();
-        return { ids: [], names: [plain || 'Unknown'], firstId: null };
-    }
-
-    const names = [];
-    for (const id of ids) {
-        let member = guild?.members?.cache?.get(id) ?? null;
-        if (!member && guild?.members?.fetch) {
-            member = await guild.members.fetch(id).catch(() => null);
-        }
-        names.push(member?.displayName ?? member?.user?.globalName ?? member?.user?.username ?? 'Unknown');
-    }
-
-    return { ids, names, firstId: ids[0] };
-}
-
-/** Button labels can only be 80 characters. */
-function clip(text, max = 80) {
-    const value = String(text);
-    return value.length > max ? `${value.slice(0, max - 1)}…` : value;
-}
-
 // ---------- images ----------
 /** Uses src/assets/<name>.<ext> if it exists, otherwise the fallback link. */
 function resolveImage(baseName, extensions, fallbackUrl) {
@@ -210,17 +180,17 @@ function resolveImage(baseName, extensions, fallbackUrl) {
  * review: { id, user_id, rating, review, designer, created_at }
  * user:   the Discord user who wrote the review (can be null if it could not be fetched)
  * votes:  { up, down }
- * designers: result of resolveDesignerInfo() (names + first designer id)
  */
-export function buildReviewMessage({ review, user, votes = { up: 0, down: 0 }, designers = null }) {
+export function buildReviewMessage({ review, user, votes = { up: 0, down: 0 } }) {
     const rating = Number(review.rating);
     const stars = '⭐'.repeat(Math.min(Math.max(rating, 1), 5));
     const createdAt = review.created_at ? new Date(review.created_at) : new Date();
     const unix = Math.floor(createdAt.getTime() / 1000);
     const avatar = user?.displayAvatarURL?.({ extension: 'png', size: 256 }) ?? DEFAULT_AVATAR;
+    const customerName = String(user?.globalName ?? user?.username ?? 'Unknown').slice(0, 60);
 
     const banner = resolveImage('review-banner', ['png', 'webp', 'jpg', 'jpeg', 'gif'], BANNER_FALLBACK_URL);
-    const footer = resolveImage('review-footer', ['gif', 'png', 'webp', 'jpg', 'jpeg'], FOOTER_FALLBACK_URL);
+    const footer = resolveImage('review-footer-black', ['gif', 'png', 'webp', 'jpg', 'jpeg'], FOOTER_FALLBACK_URL);
 
     const container = new ContainerBuilder().setAccentColor(ACCENT_COLOR);
 
@@ -232,61 +202,34 @@ export function buildReviewMessage({ review, user, votes = { up: 0, down: 0 }, d
         new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small),
     );
 
-    const designerInfo = designers ?? {
-        ids: extractMentionIds(review.designer),
-        names: [extractMentionIds(review.designer).length ? 'Designer' : String(review.designer ?? 'Unknown')],
-        firstId: extractMentionIds(review.designer)[0] ?? null,
-    };
+    // 2. the review, with the customer's profile picture on the side
+    const reviewText = [
+        `### ${TITLE_EMOJI} Customer Review`,
+        `**Designer:** ${review.designer ?? 'Unknown'}`,
+        `**Rating:** ${stars} (${rating}/5)`,
+        `**Review:** ${review.review}`,
+    ].join('\n');
 
-    // 2. title, with the customer's profile picture on the right
     container.addSectionComponents(
         new SectionBuilder()
-            .addTextDisplayComponents(
-                new TextDisplayBuilder().setContent(`### ${TITLE_EMOJI} Customer Review`),
-            )
+            .addTextDisplayComponents(new TextDisplayBuilder().setContent(reviewText))
             .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatar)),
     );
 
-    // 3. two left / right rows (Discord has no true text columns, so the right-hand side
-    //    is the slot next to the text: left = Customer and Review, right = Designer and Rating)
-    const designerButton = new ButtonBuilder()
-        .setLabel(clip(`Designer: ${designerInfo.names.join(', ')}`));
-    if (designerInfo.firstId) {
-        designerButton
-            .setURL(`https://discord.com/users/${designerInfo.firstId}`)
-            .setStyle(ButtonStyle.Link);
-    } else {
-        designerButton
-            .setCustomId(`review_designer:${review.id}`)
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(true);
-    }
-
+    // 3. one row under the review: "Submitted 2 hours ago" on the left, the customer on the right.
+    //    (Discord has no side-by-side columns, so the customer sits in the right-hand slot as a
+    //    button that opens their profile. The time is Discord's own and keeps itself up to date.)
     container.addSectionComponents(
         new SectionBuilder()
             .addTextDisplayComponents(
-                new TextDisplayBuilder().setContent(`**Customer:** <@${review.user_id}>`),
-            )
-            .setButtonAccessory(designerButton),
-    );
-
-    container.addSectionComponents(
-        new SectionBuilder()
-            .addTextDisplayComponents(
-                new TextDisplayBuilder().setContent(`**Review:** ${review.review}`),
+                new TextDisplayBuilder().setContent(`**Submitted** <t:${unix}:R>`),
             )
             .setButtonAccessory(
                 new ButtonBuilder()
-                    .setCustomId(`review_rating:${review.id}`)
-                    .setLabel(`Rating: ${stars} (${rating}/5)`)
-                    .setStyle(ButtonStyle.Secondary)
-                    .setDisabled(true),
+                    .setLabel(`Customer: ${customerName}`)
+                    .setURL(`https://discord.com/users/${review.user_id}`)
+                    .setStyle(ButtonStyle.Link),
             ),
-    );
-
-    // 3b. submitted time (unchanged)
-    container.addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(`**Submitted** <t:${unix}:R>`),
     );
 
     // 4. up / down buttons with the vote counts
