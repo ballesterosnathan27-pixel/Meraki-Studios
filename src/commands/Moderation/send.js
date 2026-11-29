@@ -122,6 +122,7 @@ export default {
         }
 
         let sentMessage;
+        let viaWebhook = true;
         if (sticky) {
             const result = await setSticky(client, {
                 channel,
@@ -130,6 +131,7 @@ export default {
                 createdBy: interaction.user.id,
             });
             sentMessage = result.message;
+            viaWebhook = result.viaWebhook;
         } else {
             const allowEveryone = memberPermissions.has(PermissionFlagsBits.MentionEveryone);
             sentMessage = await channel.send({
@@ -163,7 +165,7 @@ export default {
                 successEmbed(
                     sticky ? 'Message Sent & Stuck' : 'Message Sent',
                     sticky
-                        ? `Posted in ${channel} and stuck to the bottom. [Jump to message](${sentMessage.url})\nUse \`/sticky remove\` to unstick it.`
+                        ? `Posted in ${channel} and stuck to the bottom. [Jump to message](${sentMessage.url})\nUse \`/sticky remove\` to unstick it.${viaWebhook ? '' : '\n💡 Give me **Manage Webhooks** in that channel and the sticky will show as its own sender, separate from my other messages.'}`
                         : `Posted in ${channel}. [Jump to message](${sentMessage.url})`,
                 ),
             ],

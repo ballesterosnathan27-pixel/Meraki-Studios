@@ -13,6 +13,10 @@ const REPOST_DELAY_MS = 3000;
 /** Side-bar color of text sticky embeds (#FEDE00). */
 const STICKY_COLOR = 0xFEDE00;
 
+/** Name of the webhook the bot creates in a channel to post stickies as their own sender. */
+const WEBHOOK_NAME = 'Sticky Messages';
+
+const webhookCache = new Map(); // channelId -> Webhook
 const loaded = new Map();   // guildId -> { [channelId]: record }
 const loading = new Map();  // guildId -> Promise (dedupes first load)
 const timers = new Map();   // `${guildId}:${channelId}` -> Timeout
@@ -77,9 +81,108 @@ export async function listStickies(guildId) {
     return Object.values(stickies);
 }
 
-async function deleteOldMessage(channel, messageId) {
-    if (!messageId) return;
-    await channel.messages.delete(messageId).catch(() => {});
+/**
+ * Finds (or creates) the bot's own webhook in a channel. Posting the sticky through a webhook
+ * makes Discord treat it as a different sender, so it shows up as its own group instead of being
+ * merged under the bot's other messages. Returns null if the bot can't use webhooks there.
+ */
+async function getStickyWebhook(client, channel) {
+    if (typeof channel.fetchWebhooks !== 'function' || typeof channel.createWebhook !== 'function') {
+        return null;
+    }
+
+    const cached = webhookCache.get(channel.id);
+    if (cached) {
+        return cached;
+    }
+
+    try {
+        const hooks = await channel.fetchWebhooks();
+        let hook = hooks.find((h) =>
+            h.name === WEBHOOK_NAME
+            && h.token
+            && (h.owner?.id === client.user.id || h.applicationId === client.user.id),
+        );
+
+        if (!hook) {
+            hook = await channel.createWebhook({
+                name: WEBHOOK_NAME,
+                reason: 'Posts sticky messages as their own sender',
+            });
+        }
+
+        webhookCache.set(channel.id, hook);
+        return hook;
+    } catch (error) {
+        logger.warn('Could not use a webhook for the sticky message (is Manage Webhooks missing?)', {
+            channelId: channel.id,
+            error: error?.message,
+            code: error?.code,
+        });
+        return null;
+    }
+}
+
+/** Display name for the sticky sender: the server's name (Discord blocks some words in webhook names). */
+function stickySenderName(guild) {
+    const cleaned = String(guild?.name || '')
+        .replace(/discord|clyde|everyone|here|```/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80);
+    return cleaned.length >= 2 ? cleaned : 'Sticky';
+}
+
+function stickySenderAvatar(client, guild) {
+    return guild?.iconURL?.({ extension: 'png', size: 256 }) ?? client.user.displayAvatarURL();
+}
+
+/**
+ * Posts the sticky. Uses the webhook when possible; falls back to a normal bot message
+ * (still works, but Discord will group it under the bot's other messages).
+ */
+async function postStickyMessage(client, channel, record) {
+    const payload = buildStickyPayload(record);
+    const hook = await getStickyWebhook(client, channel);
+
+    if (hook) {
+        try {
+            const message = await hook.send({
+                ...payload,
+                username: stickySenderName(channel.guild),
+                avatarURL: stickySenderAvatar(client, channel.guild),
+            });
+            return { message, webhookId: hook.id };
+        } catch (error) {
+            webhookCache.delete(channel.id);
+            logger.warn('Webhook send failed for sticky, falling back to a bot message', {
+                channelId: channel.id,
+                error: error?.message,
+                code: error?.code,
+            });
+        }
+    }
+
+    const message = await channel.send(payload);
+    return { message, webhookId: null };
+}
+
+async function deleteOldMessage(client, channel, record) {
+    if (!record?.messageId) return;
+
+    if (record.webhookId) {
+        const hook = await getStickyWebhook(client, channel);
+        if (hook && hook.id === record.webhookId) {
+            try {
+                await hook.deleteMessage(record.messageId);
+                return;
+            } catch {
+                // fall through to a normal delete attempt
+            }
+        }
+    }
+
+    await channel.messages.delete(record.messageId).catch(() => {});
 }
 
 /**
@@ -110,21 +213,23 @@ export async function setSticky(client, { channel, type, content = null, embed =
             content,
             embed,
             messageId: null,
+            webhookId: null,
             createdBy,
             createdAt: Date.now(),
         };
 
         posting.add(key);
         try {
-            const message = await channel.send(buildStickyPayload(record));
+            const { message, webhookId } = await postStickyMessage(client, channel, record);
             record.messageId = message.id;
+            record.webhookId = webhookId;
 
-            await deleteOldMessage(channel, previous?.messageId);
+            await deleteOldMessage(client, channel, previous);
 
             stickies[channel.id] = record;
             await persist(guildId);
 
-            return { record, message };
+            return { record, message, viaWebhook: Boolean(webhookId) };
         } finally {
             posting.delete(key);
         }
@@ -149,7 +254,7 @@ export async function removeSticky(client, guildId, channelId) {
         if (channel) {
             posting.add(key);
             try {
-                await deleteOldMessage(channel, record.messageId);
+                await deleteOldMessage(client, channel, record);
             } finally {
                 posting.delete(key);
             }
@@ -190,9 +295,12 @@ async function repostSticky(client, guildId, channelId) {
 
         posting.add(key);
         try {
-            await deleteOldMessage(channel, record.messageId);
-            const message = await channel.send(buildStickyPayload(record));
+            const previous = { messageId: record.messageId, webhookId: record.webhookId };
+            await deleteOldMessage(client, channel, previous);
+
+            const { message, webhookId } = await postStickyMessage(client, channel, record);
             record.messageId = message.id;
+            record.webhookId = webhookId;
             await persist(guildId);
         } catch (error) {
             logger.warn('Failed to re-post sticky message', {
@@ -217,7 +325,8 @@ export async function handleStickyMessage(message, client) {
 
     const key = keyOf(message.guildId, message.channelId);
 
-    if (message.author?.id === client.user?.id && message.id === record.messageId) return;
+    if (message.id === record.messageId) return;
+    if (message.webhookId && message.webhookId === record.webhookId) return;
     if (posting.has(key) || timers.has(key)) return;
 
     timers.set(key, setTimeout(() => {

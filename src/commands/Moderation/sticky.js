@@ -178,7 +178,7 @@ export default {
             });
         }
 
-        const { message: sentMessage } = await setSticky(client, {
+        const { message: sentMessage, viaWebhook } = await setSticky(client, {
             channel,
             type: 'text',
             content: message,
@@ -205,7 +205,7 @@ export default {
             embeds: [
                 successEmbed(
                     'Sticky Message Set',
-                    `Your message is now stuck to the bottom of ${channel}. [Jump to message](${sentMessage.url})\nUse \`/sticky remove\` to unstick it.`,
+                    `Your message is now stuck to the bottom of ${channel}. [Jump to message](${sentMessage.url})\nUse \`/sticky remove\` to unstick it.${viaWebhook ? '' : '\n💡 Give me **Manage Webhooks** in that channel and the sticky will show as its own sender, separate from my other messages.'}`,
                 ),
             ],
         });

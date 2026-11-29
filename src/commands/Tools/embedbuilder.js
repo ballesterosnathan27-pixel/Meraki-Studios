@@ -1054,7 +1054,7 @@ async function handlePostEmbed(selectInteraction, rootInteraction, state, guild)
         }
 
         if (choice === 'sticky') {
-            await setSticky(guild.client, {
+            const stuck = await setSticky(guild.client, {
                 channel,
                 type: 'embed',
                 embed: finalEmbed.toJSON(),
@@ -1064,7 +1064,7 @@ async function handlePostEmbed(selectInteraction, rootInteraction, state, guild)
             await chanInter.followUp({
                 embeds: [successEmbed(
                     'Embed Sent & Stuck',
-                    `Your embed has been posted to ${channel} and stuck to the bottom.\nUse \`/sticky remove\` to unstick it.`,
+                    `Your embed has been posted to ${channel} and stuck to the bottom.\nUse \`/sticky remove\` to unstick it.${stuck.viaWebhook ? '' : '\n💡 Give me **Manage Webhooks** in that channel and the sticky will show as its own sender, separate from my other messages.'}`,
                 )],
                 flags: MessageFlags.Ephemeral,
             });
