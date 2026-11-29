@@ -5,6 +5,7 @@ import { formatWelcomeMessage, truncateForEmbedField } from '../../utils/welcome
 import { logger } from '../../utils/logger.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { ErrorTypes, replyUserError } from '../../utils/errorHandler.js';
+import { configureBooster } from '../../services/boosterService.js';
 
 export default {
     data: new SlashCommandBuilder()
@@ -31,6 +32,23 @@ export default {
                 .addBooleanOption(option =>
                     option.setName('ping')
                         .setDescription('Whether to ping the user in the welcome message')
+                        .setRequired(false)))
+        .addSubcommand(subcommand =>
+            subcommand
+                .setName('booster')
+                .setDescription('Set up the thank-you message for server boosters')
+                .addChannelOption(option =>
+                    option.setName('channel')
+                        .setDescription('Channel where booster thank-you messages are sent')
+                        .addChannelTypes(ChannelType.GuildText)
+                        .setRequired(false))
+                .addBooleanOption(option =>
+                    option.setName('enabled')
+                        .setDescription('Turn booster messages on or off (default: on)')
+                        .setRequired(false))
+                .addBooleanOption(option =>
+                    option.setName('test')
+                        .setDescription('Send a test message that uses you as the booster')
                         .setRequired(false))),
 
     async execute(interaction) {
@@ -56,6 +74,10 @@ export default {
         }
 
         const subcommand = options.getSubcommand();
+
+        if (subcommand === 'booster') {
+            return await configureBooster(interaction);
+        }
 
         if (subcommand === 'setup') {
             const channel = options.getChannel('channel');

@@ -1,5 +1,6 @@
 import { Events } from 'discord.js';
 import { handleStickyMessage } from '../services/stickyService.js';
+import { isBoostSystemMessage, handleBoostSystemMessage } from '../services/boosterService.js';
 import { logger } from '../utils/logger.js';
 import { getLevelingConfig, getUserLevelData } from '../services/leveling/leveling.js';
 import { addXp } from '../services/leveling/xpSystem.js';
@@ -31,6 +32,14 @@ export default {
         handleStickyMessage(message, client).catch((error) => {
           logger.warn('Sticky message handler failed:', error);
         });
+      }
+
+      // "X just boosted the server" system message: thank the booster (see /welcome booster)
+      if (message.guild && isBoostSystemMessage(message)) {
+        handleBoostSystemMessage(message, client).catch((error) => {
+          logger.warn('Booster thank-you failed:', error);
+        });
+        return;
       }
 
       if (message.author.bot || !message.guild) return;

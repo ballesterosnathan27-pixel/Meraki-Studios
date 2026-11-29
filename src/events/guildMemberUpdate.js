@@ -1,6 +1,7 @@
 import { Events } from 'discord.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 import { logger } from '../utils/logger.js';
+import { handleMemberUpdate as handleBoosterMemberUpdate } from '../services/boosterService.js';
 
 export default {
   name: Events.GuildMemberUpdate,
@@ -9,6 +10,11 @@ export default {
   async execute(oldMember, newMember) {
     try {
       if (!newMember.guild) return;
+
+      // Thank new server boosters (see /welcome booster)
+      handleBoosterMemberUpdate(oldMember, newMember).catch((error) => {
+        logger.warn('Booster thank-you failed:', error);
+      });
 
       if (oldMember.nickname !== newMember.nickname) {
         await logEvent({
