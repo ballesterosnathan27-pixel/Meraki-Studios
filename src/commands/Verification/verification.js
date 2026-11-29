@@ -8,7 +8,7 @@ import { logger } from '../../utils/logger.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { getWelcomeConfig } from '../../utils/database.js';
 import verificationDashboard from './modules/verification_dashboard.js';
-import { buildVerificationPanel, isValidBannerUrl } from '../../utils/verificationPanel.js';
+import { buildVerificationPanel, isValidBannerUrl, cleanTitle } from '../../utils/verificationPanel.js';
 
 export default {
     data: new SlashCommandBuilder()
@@ -47,8 +47,15 @@ export default {
                 )
                 .addStringOption(option =>
                     option
+                        .setName("title")
+                        .setDescription("Title shown at the top of the verification panel")
+                        .setMaxLength(100)
+                        .setRequired(false)
+                )
+                .addStringOption(option =>
+                    option
                         .setName("banner_url")
-                        .setDescription("Link to an image shown as a banner on the verification embed")
+                        .setDescription("Link to an image shown at the very top of the verification panel")
                         .setMaxLength(500)
                         .setRequired(false)
                 )
@@ -116,6 +123,7 @@ async function handleSetup(interaction, guild, client) {
     const verifiedRole = interaction.options.getRole("verified_role");
     const message = interaction.options.getString("message") || botConfig.verification.defaultMessage;
     const buttonText = interaction.options.getString("button_text") || botConfig.verification.defaultButtonText;
+    const title = cleanTitle(interaction.options.getString("title"));
     const bannerUrl = interaction.options.getString("banner_url")?.trim() || null;
     const captchaEnabled = interaction.options.getBoolean("captcha") ?? true;
     const botMember = guild.members.me;
@@ -206,7 +214,7 @@ async function handleSetup(interaction, guild, client) {
 
     await InteractionHelper.safeDefer(interaction);
 
-    const panelSettings = { message, buttonText, banner: bannerUrl };
+    const panelSettings = { title, message, buttonText, banner: bannerUrl };
     const verifyMessage = await verificationChannel.send(buildVerificationPanel(panelSettings));
 
     guildConfig.verification = {
@@ -215,6 +223,7 @@ async function handleSetup(interaction, guild, client) {
         channelId: verificationChannel.id,
         messageId: verifyMessage.id,
         roleId: verifiedRole.id,
+        title: title,
         message: message,
         buttonText: buttonText,
         captcha: captchaEnabled,
@@ -229,6 +238,7 @@ async function handleSetup(interaction, guild, client) {
             [
                 `Channel: ${verificationChannel}`,
                 `Verified Role: ${verifiedRole}`,
+                `Title: ${title}`,
                 `Button Text: ${buttonText}`,
                 `Captcha: ${captchaEnabled ? 'On' : 'Off'}`,
                 `Banner: ${bannerUrl ? 'Set' : 'None'}`
