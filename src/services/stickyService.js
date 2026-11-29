@@ -10,6 +10,9 @@ import { logger } from '../utils/logger.js';
 /** Wait this long after a new message before re-posting the sticky (also rate-limits re-posts). */
 const REPOST_DELAY_MS = 3000;
 
+/** Side-bar color of text sticky embeds (#FEDE00). */
+const STICKY_COLOR = 0xFEDE00;
+
 const loaded = new Map();   // guildId -> { [channelId]: record }
 const loading = new Map();  // guildId -> Promise (dedupes first load)
 const timers = new Map();   // `${guildId}:${channelId}` -> Timeout
@@ -45,7 +48,7 @@ async function persist(guildId) {
 /**
  * What gets posted for a sticky. Everything is sent as an embed:
  *  - 'embed' stickies (from /embedbuilder) use the saved embed as-is
- *  - 'text' stickies (from /sticky message and /send message) are wrapped in a styled embed
+ *  - 'text' stickies (from /sticky message and /send message) are wrapped in a yellow embed with no title
  * Mentions are rendered but never ping, so re-posting doesn't notify people over and over.
  */
 function buildStickyPayload(record) {
@@ -53,14 +56,10 @@ function buildStickyPayload(record) {
         return { embeds: [new EmbedBuilder(record.embed)], allowedMentions: { parse: [] } };
     }
 
-    return {
-        embeds: [createEmbed({
-            title: '📌 Sticky Message',
-            description: record.content,
-            color: 'success',
-        })],
-        allowedMentions: { parse: [] },
-    };
+    const embed = createEmbed({ description: record.content });
+    embed.setColor(STICKY_COLOR);
+
+    return { embeds: [embed], allowedMentions: { parse: [] } };
 }
 
 /** Sync check used by the messageDelete logger so sticky re-posts don't spam audit logs. */
