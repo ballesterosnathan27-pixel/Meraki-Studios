@@ -17,17 +17,29 @@ function createControlButtons(countdownId, isPaused = false) {
 }
 
 function formatTime(seconds) {
-    const h = Math.floor(seconds / 3600);
+    const d = Math.floor(seconds / 86400);
+    const h = Math.floor((seconds % 86400) / 3600);
     const m = Math.floor((seconds % 3600) / 60);
     const s = seconds % 60;
 
-    return [
-        h > 0 ? h.toString().padStart(2, "0") : null,
+    const clock = [
+        d > 0 || h > 0 ? h.toString().padStart(2, "0") : null,
         m.toString().padStart(2, "0"),
         s.toString().padStart(2, "0"),
     ]
         .filter(Boolean)
         .join(":");
+
+    // Multi-day countdowns read like "2d 03:15:09"
+    return d > 0 ? `${d}d ${clock}` : clock;
+}
+
+// Short countdowns tick every second. Long ones update less often so the bot does not edit the
+// same message tens of thousands of times (and stay well inside Discord's rate limits).
+function getUpdateInterval(remainingMs) {
+    if (remainingMs > 24 * 60 * 60 * 1000) return 30000;
+    if (remainingMs > 60 * 60 * 1000) return 10000;
+    return 1000;
 }
 
 function startCountdown(countdownId, countdownData, activeCountdowns) {
@@ -46,7 +58,7 @@ function startCountdown(countdownId, countdownData, activeCountdowns) {
             const remaining = Math.max(0, countdownData.endTime - now);
             countdownData.remainingTime = remaining;
 
-            if (now - countdownData.lastUpdate >= 1000) {
+            if (now - countdownData.lastUpdate >= getUpdateInterval(remaining)) {
                 countdownData.lastUpdate = now;
 
                 const embed = successEmbed(

@@ -6,12 +6,30 @@ import { createControlButtons, formatTime, startCountdown } from '../../handlers
 
 const activeCountdowns = new Map();
 
+const MAX_COUNTDOWN_SECONDS = 30 * 86400; // 30 days
+
 export { activeCountdowns };
 
 export default {
     data: new SlashCommandBuilder()
         .setName("countdown")
-        .setDescription("Start a countdown timer")
+        .setDescription("Start a countdown timer (days, hours, minutes and/or seconds)")
+        .addIntegerOption((option) =>
+            option
+                .setName("days")
+                .setDescription("Number of days to count down (0-30)")
+                .setMinValue(0)
+                .setMaxValue(30)
+                .setRequired(false),
+        )
+        .addIntegerOption((option) =>
+            option
+                .setName("hours")
+                .setDescription("Number of hours to count down (0-720)")
+                .setMinValue(0)
+                .setMaxValue(720)
+                .setRequired(false),
+        )
         .addIntegerOption((option) =>
             option
                 .setName("minutes")
@@ -46,18 +64,20 @@ export default {
             return;
         }
 
+        const days = interaction.options.getInteger("days") || 0;
+        const hours = interaction.options.getInteger("hours") || 0;
         const minutes = interaction.options.getInteger("minutes") || 0;
         const seconds = interaction.options.getInteger("seconds") || 0;
         const title = interaction.options.getString("title") || "Countdown Timer";
 
-        const totalSeconds = minutes * 60 + seconds;
+        const totalSeconds = days * 86400 + hours * 3600 + minutes * 60 + seconds;
 
         if (totalSeconds <= 0) {
             throw new Error("Please specify a duration of at least 1 second.");
         }
 
-        if (totalSeconds > 86400) {
-            throw new Error("Countdown cannot be longer than 24 hours.");
+        if (totalSeconds > MAX_COUNTDOWN_SECONDS) {
+            throw new Error("Countdown cannot be longer than 30 days.");
         }
 
         const endTime = Date.now() + totalSeconds * 1000;
