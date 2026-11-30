@@ -9,8 +9,9 @@ import { logEvent } from '../../utils/moderation.js';
 import { logger } from '../../utils/logger.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
-import { sanitizeInput } from '../../utils/validation.js';
-import { setSticky, removeSticky, listStickies } from '../../services/stickyService.js';
+import { cleanMultilineText } from '../../utils/multiline.js';
+import { removeSticky, listStickies, getSticky } from '../../services/stickyService.js';
+import { buildStickyModal, checkStickyPermissions, applyStickyFromInteraction } from '../../services/stickySetupService.js';
 
 const TEXT_CHANNEL_TYPES = [
     ChannelType.GuildText,
@@ -51,8 +52,8 @@ export default {
                 .addStringOption((option) =>
                     option
                         .setName('message')
-                        .setDescription('The sticky message. Type \\n for a new line.')
-                        .setRequired(true)
+                        .setDescription('The sticky message. Leave this empty to type it in a box that allows new lines.')
+                        .setRequired(false)
                         .setMaxLength(2000),
                 )
                 .addChannelOption((option) =>
@@ -86,6 +87,27 @@ export default {
     abuseProtection: { maxAttempts: 8, windowMs: 60_000 },
 
     async execute(interaction, _config, client) {
+        // /sticky message with no text typed: open a box that allows multiple lines
+        if (interaction.options.getSubcommand() === 'message' && !interaction.options.getString('message')) {
+            const targetChannel = resolveTargetChannel(interaction);
+            if (!targetChannel) {
+                return replyUserError(interaction, {
+                    type: ErrorTypes.VALIDATION,
+                    message: 'Choose a text channel or run this command in one.',
+                });
+            }
+
+            const problem = checkStickyPermissions(interaction, targetChannel);
+            if (problem) {
+                return replyUserError(interaction, { type: ErrorTypes.PERMISSION, message: problem });
+            }
+
+            const existing = await getSticky(interaction.guildId, targetChannel.id);
+            return interaction.showModal(
+                buildStickyModal(targetChannel, existing?.type === 'text' ? existing.content : ''),
+            );
+        }
+
         const deferSuccess = await InteractionHelper.safeDefer(interaction, {
             flags: MessageFlags.Ephemeral,
         });
@@ -150,9 +172,7 @@ export default {
             });
         }
 
-        const message = sanitizeInput(interaction.options.getString('message'), 2000)
-            .replace(/\\n/g, '\n')
-            .trim();
+        const message = cleanMultilineText(interaction.options.getString('message'), 2000, { typedNewlines: true });
 
         if (!message) {
             return replyUserError(interaction, {
@@ -161,53 +181,6 @@ export default {
             });
         }
 
-        const memberPermissions = channel.permissionsFor(interaction.member);
-        const botPermissions = channel.permissionsFor(interaction.guild.members.me);
-
-        if (!memberPermissions?.has(PermissionFlagsBits.SendMessages)) {
-            return replyUserError(interaction, {
-                type: ErrorTypes.PERMISSION,
-                message: `You do not have permission to send messages in ${channel}.`,
-            });
-        }
-
-        if (!botPermissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks])) {
-            return replyUserError(interaction, {
-                type: ErrorTypes.PERMISSION,
-                message: `I need **View Channel**, **Send Messages** and **Embed Links** in ${channel} to post a sticky message there.`,
-            });
-        }
-
-        const { message: sentMessage, viaWebhook } = await setSticky(client, {
-            channel,
-            type: 'text',
-            content: message,
-            createdBy: interaction.user.id,
-        });
-
-        await logEvent({
-            client,
-            guild: interaction.guild,
-            event: {
-                action: 'Sticky Message Set',
-                target: `${channel} (${channel.id})`,
-                executor: `${interaction.user.tag} (${interaction.user.id})`,
-                reason: message.length > 200 ? `${message.slice(0, 197)}...` : message,
-                metadata: {
-                    channelId: channel.id,
-                    messageId: sentMessage.id,
-                    moderatorId: interaction.user.id,
-                },
-            },
-        });
-
-        await InteractionHelper.safeEditReply(interaction, {
-            embeds: [
-                successEmbed(
-                    'Sticky Message Set',
-                    `Your message is now stuck to the bottom of ${channel}. [Jump to message](${sentMessage.url})\nUse \`/sticky remove\` to unstick it.${viaWebhook ? '' : '\n💡 Give me **Manage Webhooks** in that channel and the sticky will show as its own sender, separate from my other messages.'}`,
-                ),
-            ],
-        });
+        return await applyStickyFromInteraction(interaction, client, channel, message);
     },
 };

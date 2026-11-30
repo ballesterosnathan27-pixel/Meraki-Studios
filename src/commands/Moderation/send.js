@@ -10,6 +10,7 @@ import { logger } from '../../utils/logger.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
 import { replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
 import { sanitizeInput } from '../../utils/validation.js';
+import { cleanMultilineText } from '../../utils/multiline.js';
 import { setSticky } from '../../services/stickyService.js';
 
 const TEXT_CHANNEL_TYPES = [
@@ -79,7 +80,7 @@ export default {
         }
 
         const rawMessage = interaction.options.getString('message');
-        const message = sanitizeInput(rawMessage, 2000).replace(/\\n/g, '\n').trim();
+        const message = cleanMultilineText(rawMessage, 2000, { typedNewlines: true });
         const sticky = interaction.options.getBoolean('sticky') ?? false;
 
         if (!message) {
