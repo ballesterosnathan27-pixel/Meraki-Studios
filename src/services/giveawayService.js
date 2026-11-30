@@ -324,20 +324,16 @@ export function buildGiveawayMessage(giveaway, status = 'active', winners = [], 
             ),
     );
 
-    // 4. buttons
+    // 4. the green enter button while the giveaway is running. Once it has ended the card has no
+    //    buttons at all (use /giveaway reroll to pick new winners).
     container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-    const row = new ActionRowBuilder();
-    if (isEnded) {
-        row.addComponents(
-            new ButtonBuilder().setCustomId('giveaway_reroll').setLabel('🎲 Reroll').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId('giveaway_view').setLabel('👁️ View Winners').setStyle(ButtonStyle.Primary),
-        );
-    } else {
-        row.addComponents(
-            new ButtonBuilder().setCustomId('giveaway_join').setLabel('🎉 Enter Giveaway').setStyle(ButtonStyle.Success),
+    if (!isEnded) {
+        container.addActionRowComponents(
+            new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId('giveaway_join').setLabel('🎉 Enter Giveaway').setStyle(ButtonStyle.Success),
+            ),
         );
     }
-    container.addActionRowComponents(row);
 
     // 5. footer
     const footer = localAsset('giveaway-footer', ['gif', 'png', 'webp']);
