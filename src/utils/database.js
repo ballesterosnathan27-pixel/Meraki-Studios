@@ -282,9 +282,10 @@ export async function getEndedGiveaways(client) {
             const result = await wrapper.db.pool.query(
                 `SELECT id, guild_id, message_id, data, ends_at 
                  FROM ${pgConfig.tables.giveaways} 
-                 WHERE ends_at <= NOW() 
+                 WHERE COALESCE((data->>'endsAt')::numeric, (data->>'endTime')::numeric, 0) <= $1
                  AND COALESCE((data->>'ended')::boolean, false) = false
                  ORDER BY ends_at ASC`,
+                [Date.now()],
             );
 
             return result.rows || [];

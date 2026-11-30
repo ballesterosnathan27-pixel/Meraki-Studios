@@ -353,12 +353,44 @@ export function buildGiveawayMessage(giveaway, status = 'active', winners = []) 
     };
 }
 
-/** Edit an existing giveaway message, keeping the banner/footer files that are already on it. */
-export function editGiveawayMessage(message, giveaway, status, winners = []) {
-    return message.edit({
-        ...buildGiveawayMessage(giveaway, status, winners),
-        attachments: [...message.attachments.values()],
-    });
+/**
+ * Rebuild the files that are on a message (banner + footer) so they can be uploaded again.
+ * Re-uploading is the reliable way to edit a card: the new card always finds its images.
+ */
+async function reuploadMessageFiles(message) {
+    const files = [];
+    for (const att of message.attachments.values()) {
+        const local = path.join(ASSET_DIR, att.name);
+        if (fs.existsSync(local)) {
+            files.push(new AttachmentBuilder(local, { name: att.name }));
+            continue;
+        }
+        const res = await fetch(att.url);
+        if (!res.ok) throw new Error(`Could not download ${att.name} (${res.status})`);
+        files.push(new AttachmentBuilder(Buffer.from(await res.arrayBuffer()), { name: att.name }));
+    }
+    return files;
+}
+
+/**
+ * Edit an existing giveaway message. Never throws: if Discord refuses, the exact reason is logged
+ * (look for "Giveaway card update failed" in the bot console) and the giveaway carries on
+ * (entries are saved, winners are still announced). Returns true when the card was updated.
+ */
+export async function editGiveawayMessage(message, giveaway, status, winners = []) {
+    try {
+        const files = await reuploadMessageFiles(message);
+        await message.edit({
+            ...buildGiveawayMessage(giveaway, status, winners),
+            files,
+        });
+        return true;
+    } catch (error) {
+        logger.error(
+            `Giveaway card update failed: ${error?.message} | ${JSON.stringify(error?.rawError ?? {})}`,
+        );
+        return false;
+    }
 }
 
 export function selectWinners(participants, winnerCount) {

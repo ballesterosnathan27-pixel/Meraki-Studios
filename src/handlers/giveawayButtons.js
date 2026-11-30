@@ -62,8 +62,6 @@ export const giveawayJoinHandler = {
 
                 logger.debug(`User ${interaction.user.tag} joined giveaway ${interaction.message.id}`);
 
-                await editGiveawayMessage(interaction.message, giveaway, 'active');
-
                 await interaction.reply({
                     embeds: [
                         successEmbed(
@@ -73,6 +71,9 @@ export const giveawayJoinHandler = {
                     ],
                     flags: MessageFlags.Ephemeral
                 });
+
+                // Refresh the card AFTER answering, so the click never times out.
+                await editGiveawayMessage(interaction.message, giveaway, 'active');
             });
         } catch (error) {
             logger.error('Error in giveaway join handler:', error);
