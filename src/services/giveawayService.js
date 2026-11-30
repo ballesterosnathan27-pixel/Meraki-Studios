@@ -232,6 +232,70 @@ const ASSET_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 
 const DEFAULT_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
 export const GIVEAWAY_BANNER_PREFIX = 'giveaway-banner';
 
+// ---------- ready-made prizes + banner templates (the choices in /giveaway create) ----------
+// To add another one: put its banner image in src/assets/ and add a line here.
+const TAG_EMOJI = '<:tag:1576810116450099210>';
+export const GIVEAWAY_PRESETS = [
+    { key: '5',  label: '5% Discount',  prize: `${TAG_EMOJI} 5% discount`,  bannerFile: 'giveaway-5-percent.png' },
+    { key: '10', label: '10% Discount', prize: `${TAG_EMOJI} 10% discount`, bannerFile: 'giveaway-10-percent.png' },
+];
+
+export function findPresetByKey(key) {
+    return GIVEAWAY_PRESETS.find(p => p.key === String(key)) ?? null;
+}
+
+/** The preset whose prize text matches what was chosen (so the matching banner can be used). */
+export function findPresetForPrize(prize) {
+    const normalise = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+    return GIVEAWAY_PRESETS.find(p => normalise(p.prize) === normalise(prize)) ?? null;
+}
+
+/** Reads a preset's banner image from src/assets. Returns { buffer, name } or null if the file is missing. */
+export function getPresetBanner(preset) {
+    if (!preset) return null;
+    const full = path.join(ASSET_DIR, preset.bannerFile);
+    if (!fs.existsSync(full)) return null;
+    return { buffer: fs.readFileSync(full), name: `${GIVEAWAY_BANNER_PREFIX}${path.extname(preset.bannerFile)}` };
+}
+
+/** Downloads a banner from a typed link so it never expires. Returns { buffer, name }. */
+export async function downloadBannerFromUrl(url) {
+    let parsed;
+    try {
+        parsed = new URL(String(url).trim());
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('bad protocol');
+    } catch {
+        throw new TitanBotError('Invalid banner URL', ErrorTypes.VALIDATION,
+            'That banner link is not a valid web address (it must start with https://).', { url });
+    }
+
+    let res;
+    try {
+        res = await fetch(parsed, { signal: AbortSignal.timeout(15_000) });
+    } catch (error) {
+        throw new TitanBotError(`Banner download failed: ${error.message}`, ErrorTypes.VALIDATION,
+            'I could not download that banner link. Check it, or upload the image instead.', { url });
+    }
+    if (!res.ok) {
+        throw new TitanBotError(`Banner download returned ${res.status}`, ErrorTypes.VALIDATION,
+            'I could not download that banner (the link may have expired). Try uploading the image instead.', { url, status: res.status });
+    }
+
+    const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const extMap = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+    if (!extMap[type]) {
+        throw new TitanBotError(`Banner link is not an image: ${type}`, ErrorTypes.VALIDATION,
+            'That link is not a PNG, JPG, WEBP or GIF image.', { url, type });
+    }
+
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > 8 * 1024 * 1024) {
+        throw new TitanBotError('Banner too large', ErrorTypes.VALIDATION,
+            'The banner must be smaller than 8 MB.', { size: buffer.length });
+    }
+    return { buffer, name: `${GIVEAWAY_BANNER_PREFIX}.${extMap[type]}` };
+}
+
 function localAsset(baseName, exts) {
     for (const ext of exts) {
         const file = `${baseName}.${ext}`;

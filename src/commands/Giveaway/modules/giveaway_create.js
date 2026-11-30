@@ -10,6 +10,10 @@ import {
     buildGiveawayMessage,
     getGiveawayFiles,
     GIVEAWAY_BANNER_PREFIX,
+    findPresetByKey,
+    findPresetForPrize,
+    getPresetBanner,
+    downloadBannerFromUrl,
     scheduleGiveawayEnd
 } from '../../../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../../../services/loggingService.js';
@@ -72,6 +76,26 @@ export default {
             }
             bannerBuffer = Buffer.from(await res.arrayBuffer());
             bannerName = `${GIVEAWAY_BANNER_PREFIX}.${extMap[type]}`;
+        }
+
+        // No upload? Then a typed link, then the template that was picked, then the banner that
+        // matches a ready-made prize (like "5% discount"). Anything the host uploads always wins.
+        if (!bannerBuffer) {
+            const bannerUrl = interaction.options.getString("banner_url");
+            const templateKey = interaction.options.getString("template");
+
+            if (bannerUrl) {
+                const downloaded = await downloadBannerFromUrl(bannerUrl);
+                bannerBuffer = downloaded.buffer;
+                bannerName = downloaded.name;
+            } else {
+                const preset = templateKey ? findPresetByKey(templateKey) : findPresetForPrize(prize);
+                const presetBanner = getPresetBanner(preset);
+                if (presetBanner) {
+                    bannerBuffer = presetBanner.buffer;
+                    bannerName = presetBanner.name;
+                }
+            }
         }
 
         const durationMs = parseDuration(durationString);

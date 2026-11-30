@@ -5,6 +5,7 @@ import {
 } from 'discord.js';
 import { replyUserError, ErrorTypes } from '../../utils/errorHandler.js';
 import { botConfig } from '../../config/bot.js';
+import { GIVEAWAY_PRESETS } from '../../services/giveawayService.js';
 
 import giveawayCreate from './modules/giveaway_create.js';
 import giveawayEnd from './modules/giveaway_end.js';
@@ -13,6 +14,12 @@ import giveawayDelete from './modules/giveaway_delete.js';
 
 const GIVEAWAY_MIN_WINNERS = botConfig.giveaways?.minimumWinners ?? 1;
 const GIVEAWAY_MAX_WINNERS = botConfig.giveaways?.maximumWinners ?? 10;
+
+// The "winners" box: pick a number from 1 to 10.
+const WINNER_CHOICES = Array.from(
+    { length: Math.min(25, GIVEAWAY_MAX_WINNERS - GIVEAWAY_MIN_WINNERS + 1) },
+    (_, index) => ({ name: String(GIVEAWAY_MIN_WINNERS + index), value: GIVEAWAY_MIN_WINNERS + index }),
+);
 
 export default {
     slashOnly: true,
@@ -34,14 +41,15 @@ export default {
                     option
                         .setName('winners')
                         .setDescription('The number of winners to pick.')
-                        .setMinValue(GIVEAWAY_MIN_WINNERS)
-                        .setMaxValue(GIVEAWAY_MAX_WINNERS)
+                        .addChoices(...WINNER_CHOICES)
                         .setRequired(true),
                 )
                 .addStringOption((option) =>
                     option
                         .setName('prize')
-                        .setDescription('The prize being given away.')
+                        .setDescription('The prize being given away. Pick one from the list or type your own.')
+                        .setMaxLength(256)
+                        .setAutocomplete(true)
                         .setRequired(true),
                 )
                 .addChannelOption((option) =>
@@ -54,7 +62,20 @@ export default {
                 .addAttachmentOption((option) =>
                     option
                         .setName('banner')
-                        .setDescription('Custom banner image for this giveaway (optional).')
+                        .setDescription('Upload your own banner image for this giveaway (optional).')
+                        .setRequired(false),
+                )
+                .addStringOption((option) =>
+                    option
+                        .setName('banner_url')
+                        .setDescription('Or type a link to your own banner image (optional).')
+                        .setRequired(false),
+                )
+                .addStringOption((option) =>
+                    option
+                        .setName('template')
+                        .setDescription('Or pick a ready-made banner (optional).')
+                        .addChoices(...GIVEAWAY_PRESETS.map(p => ({ name: p.label, value: p.key })))
                         .setRequired(false),
                 ),
         )
@@ -93,6 +114,17 @@ export default {
         )
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
     category: 'Giveaway',
+
+    // Suggestions for the prize box (you can still type any prize you like).
+    async autocomplete(interaction) {
+        const focused = interaction.options.getFocused(true);
+        if (focused.name !== 'prize') return interaction.respond([]);
+
+        const typed = String(focused.value ?? '').toLowerCase().trim();
+        const matches = GIVEAWAY_PRESETS.filter(p =>
+            !typed || p.label.toLowerCase().includes(typed) || p.prize.toLowerCase().includes(typed));
+        return interaction.respond(matches.map(p => ({ name: p.label, value: p.prize })));
+    },
 
     async execute(interaction, config, client) {
         const subcommand = interaction.options.getSubcommand();
