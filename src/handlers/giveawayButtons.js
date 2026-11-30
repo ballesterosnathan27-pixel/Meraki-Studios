@@ -13,6 +13,7 @@ import {
     isUserRateLimited,
     recordUserInteraction,
     editGiveawayMessage,
+    buildGiveawayMessage,
     getLastEditError,
     announceWinners
 } from '../services/giveawayService.js';
@@ -64,7 +65,7 @@ export const giveawayJoinHandler = {
 
                 logger.debug(`User ${interaction.user.tag} joined giveaway ${interaction.message.id}`);
 
-                await interaction.reply({
+                const successReply = {
                     embeds: [
                         successEmbed(
                             'Success! You have entered the giveaway! 🎉',
@@ -72,13 +73,29 @@ export const giveawayJoinHandler = {
                         )
                     ],
                     flags: MessageFlags.Ephemeral
-                });
+                };
 
-                // Refresh the card AFTER answering, so the click never times out.
+                // Answer the click by updating the card itself. This keeps the banner and footer
+                // (it is the same method the review card's vote buttons use).
+                let cardUpdated = false;
+                try {
+                    await interaction.update(buildGiveawayMessage(giveaway, 'active'));
+                    cardUpdated = true;
+                } catch (updateError) {
+                    logger.warn('Giveaway card update through the button failed, trying a message edit:', updateError?.message);
+                }
+
+                if (cardUpdated) {
+                    await interaction.followUp(successReply);
+                    return;
+                }
+
+                // Fallback: confirm to the user first, then refresh the card with the careful edit.
+                await interaction.reply(successReply);
                 const refreshed = await editGiveawayMessage(interaction.message, giveaway, 'active');
-                if (!refreshed && interaction.member?.permissions?.has(PermissionFlagsBits.ManageGuild)) {
+                if (refreshed !== true && interaction.member?.permissions?.has(PermissionFlagsBits.ManageGuild)) {
                     await interaction.followUp({
-                        content: `⚠️ Your entry was saved, but I could not refresh the giveaway card. Reason (send this to the developer):\n\`\`\`${String(getLastEditError()).slice(0, 1500)}\`\`\``,
+                        content: `⚠️ Your entry was saved, but ${refreshed === 'degraded' ? 'the card lost its pictures' : 'I could not refresh the giveaway card'}. Reason (send this to the developer):\n\`\`\`${String(getLastEditError()).slice(0, 1500)}\`\`\``,
                         flags: MessageFlags.Ephemeral,
                     }).catch(() => {});
                 }

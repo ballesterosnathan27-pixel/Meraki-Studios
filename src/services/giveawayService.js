@@ -379,9 +379,16 @@ let lastEditError = null;
 export function getLastEditError() { return lastEditError; }
 
 /**
- * Edit an existing giveaway message. Never throws. It tries several ways to refresh the card, from
- * the best one to the plainest, and logs why each failed ("Giveaway card update failed" in the bot
- * console). Returns true when the card was updated.
+ * Edit an existing giveaway message so the card shows the new entries / winners while KEEPING
+ * its banner and footer. Never throws.
+ *
+ * The first attempt is the plain edit: the new card is sent with no attachment information at
+ * all, so Discord keeps the pictures already on the message (this is exactly how the review
+ * card's vote buttons work). Each attempt is checked, and if the pictures went missing the next
+ * (more forceful) way is tried.
+ *
+ * Returns true when the full card (with pictures) was updated, 'degraded' when only a card
+ * without pictures could be saved, and false when nothing worked.
  */
 export async function editGiveawayMessage(message, giveaway, status, winners = []) {
     const base = (urlFor) => buildGiveawayMessage(giveaway, status, winners, urlFor);
@@ -389,25 +396,32 @@ export async function editGiveawayMessage(message, giveaway, status, winners = [
     const urlByName = new Map(existing.map(a => [a.name, a.url]));
 
     const attempts = [
-        // 1. upload the banner and footer again with the new card
+        // 1. plain edit: the pictures already on the message are kept by Discord
+        ['plain edit', async () => base()],
+        // 2. upload the banner and footer again together with the new card
         ['re-upload files', async () => ({ ...base(), files: await reuploadMessageFiles(message) })],
-        // 2. keep the files that are already on the message
+        // 3. explicitly list the files to keep
         ['keep files', async () => ({ ...base(), attachments: existing.map(a => ({ id: a.id, filename: a.name })) })],
-        // 3. keep the files and point at their links
+        // 4. keep the files and point at their links
         ['keep files by link', async () => ({
             ...base(name => urlByName.get(name) ?? null),
             attachments: existing.map(a => ({ id: a.id, filename: a.name })),
         })],
-        // 4. last resort: card without pictures, so entries/winners still update
-        ['no pictures', async () => ({ ...base(() => null), attachments: [] })],
     ];
 
     const errors = [];
     for (const [label, makePayload] of attempts) {
         try {
-            await message.edit(await makePayload());
+            const edited = await message.edit(await makePayload());
+
+            // The pictures must still be there (when the message had any).
+            const kept = edited?.attachments?.size ?? existing.length;
+            if (existing.length > 0 && kept < existing.length) {
+                throw new Error(`pictures went missing (${kept}/${existing.length} files kept)`);
+            }
+
             lastEditError = null;
-            if (errors.length) logger.warn(`Giveaway card updated using fallback "${label}" after: ${errors.join(' || ')}`);
+            if (errors.length) logger.warn(`Giveaway card updated using "${label}" after: ${errors.join(' || ')}`);
             return true;
         } catch (error) {
             const detail = `${label}: ${error?.message} ${JSON.stringify(error?.rawError?.errors ?? error?.rawError ?? {})}`;
@@ -415,8 +429,17 @@ export async function editGiveawayMessage(message, giveaway, status, winners = [
             logger.error(`Giveaway card update failed (${detail})`);
         }
     }
-    lastEditError = errors[errors.length - 1] || 'unknown error';
-    return false;
+
+    // Last resort: a card without pictures, so entries / winners still update.
+    try {
+        await message.edit({ ...base(() => null), attachments: [] });
+        lastEditError = errors.join(' || ');
+        return 'degraded';
+    } catch (error) {
+        lastEditError = `${errors.join(' || ')} || no pictures: ${error?.message}`;
+        logger.error(`Giveaway card update failed completely (${lastEditError})`);
+        return false;
+    }
 }
 
 // ====================== WINNER ANNOUNCEMENT ======================
@@ -427,7 +450,7 @@ export function buildWinnerAnnouncement(giveaway, winners) {
     const embed = new EmbedBuilder()
         .setColor(CARD_COLOR)
         .setDescription(
-            `**🎉 Congratulations ${mentions} on winning a _${giveaway.prize}_!**\n` +
+            `🎉 **Congratulations ${mentions} on winning a _${giveaway.prize}_!**\n` +
             `╰ [__Contact Support__](${SUPPORT_URL}) to claim your prize.`,
         );
     return { embeds: [embed], allowedMentions: { parse: [] } };
