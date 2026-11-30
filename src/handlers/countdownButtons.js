@@ -8,6 +8,7 @@ const BAR_FILLED = '🟨';
 const BAR_HEAD = '🟧';                   // the glowing tip of the bar (alternates with the filled colour)
 const BAR_EMPTY = '⬛';
 const HOURGLASS_FRAMES = ['⏳', '⌛'];     // the hourglass "flips" on every update
+const UPDATE_STEP_SECONDS = 1;            // 1 = live, updates every second (raise to 5 or 10 to save bandwidth)
 // ==========================================================================================
 
 // Discord error codes that mean "this countdown can never be updated again" (message/channel deleted, no access)
@@ -50,12 +51,11 @@ function buildProgressBar(fraction, frame) {
  * Builds one "frame" of the animated countdown card.
  * Every update changes: the flipping hourglass, the big digits, the pulsing progress bar,
  * and (in the last 10 seconds) the flashing warning icon.
+ * (endTime is accepted but not shown.)
  */
-function buildCountdownEmbed({ title, remainingMs, totalMs, endTime, frame = 0, finished = false }) {
-    const endUnix = Math.floor(endTime / 1000);
+function buildCountdownEmbed({ title, remainingMs, totalMs, frame = 0, finished = false }) {
     const remainingSeconds = finished ? 0 : Math.ceil(remainingMs / 1000);
     const fraction = finished || totalMs <= 0 ? 1 : Math.min(1, Math.max(0, 1 - remainingMs / totalMs));
-    const percent = finished ? 100 : Math.floor(fraction * 100);
     const bar = buildProgressBar(fraction, frame);
 
     const embed = new EmbedBuilder().setColor(COUNTDOWN_COLOR);
@@ -65,9 +65,8 @@ function buildCountdownEmbed({ title, remainingMs, totalMs, endTime, frame = 0, 
             .setTitle(`🎉 ${title}`.slice(0, 256))
             .setDescription([
                 '# 00:00',
-                `${bar}  **100%**`,
+                bar,
                 "🎉 **Time's up!**",
-                `-# Ended <t:${endUnix}:R>`,
             ].join('\n'));
         return embed;
     }
@@ -78,21 +77,16 @@ function buildCountdownEmbed({ title, remainingMs, totalMs, endTime, frame = 0, 
     embed
         .setTitle(`${HOURGLASS_FRAMES[frame % HOURGLASS_FRAMES.length]} ${title}`.slice(0, 256))
         .setDescription([
-            '-# TIME REMAINING',
             `# ${warning}${formatTime(remainingSeconds)}`,
-            `${bar}  **${percent}%**`,
-            `-# Ends <t:${endUnix}:R> • <t:${endUnix}:T>`,
+            bar,
         ].join('\n'));
 
     return embed;
 }
 
-// Short countdowns update every second. Long ones update less often so the bot does not edit the
-// same message tens of thousands of times (and stays well inside Discord's rate limits).
-function getUpdateStepSeconds(remainingMs) {
-    if (remainingMs > 24 * 60 * 60 * 1000) return 30;
-    if (remainingMs > 60 * 60 * 1000) return 10;
-    return 1;
+// How many seconds pass between updates of the card (same for short and long countdowns).
+function getUpdateStepSeconds() {
+    return UPDATE_STEP_SECONDS;
 }
 
 function cleanupCountdown(countdownId, activeCountdowns) {
@@ -145,7 +139,7 @@ function startCountdown(countdownId, countdownData, activeCountdowns) {
 
             // ---- normal tick ----
             const displaySeconds = Math.ceil(remaining / 1000);
-            const step = getUpdateStepSeconds(remaining);
+            const step = getUpdateStepSeconds();
             if (countdownData.lastRenderedSecond - displaySeconds < step) return;
 
             countdownData.editing = true;
