@@ -9,7 +9,8 @@ import {
     validateWinnerCount,
     buildGiveawayMessage,
     getGiveawayFiles,
-    GIVEAWAY_BANNER_PREFIX
+    GIVEAWAY_BANNER_PREFIX,
+    scheduleGiveawayEnd
 } from '../../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
@@ -161,6 +162,9 @@ export default {
         if (!saved) {
             logger.warn(`Failed to save giveaway to database: ${giveawayMessage.id}`);
         }
+
+        // End it right on time (no waiting for the every-minute check).
+        scheduleGiveawayEnd(interaction.client, initialGiveawayData);
 
         try {
             await logEvent({

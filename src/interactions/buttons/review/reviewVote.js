@@ -54,7 +54,7 @@ export default {
 
         await interaction.editReply({
             ...message,
-            attachments: [...interaction.message.attachments.values()],
+            attachments: [...interaction.message.attachments.values()].map(a => ({ id: a.id })),
         });
     },
 };

@@ -5,7 +5,8 @@ import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getGuildGiveaways, saveGiveaway } from '../../utils/giveaways.js';
 import { 
     selectWinners,
-    editGiveawayMessage
+    editGiveawayMessage,
+    announceWinners
 } from '../../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
@@ -152,16 +153,7 @@ export default {
             const existingPingMsg = giveaway.winnerPingMessageId
                 ? await channel.messages.fetch(giveaway.winnerPingMessageId).catch(() => null)
                 : null;
-            if (existingPingMsg) {
-                await existingPingMsg.edit({
-                    content: `🔄 **GIVEAWAY REROLL** 🔄 New winners for **${giveaway.prize}**: ${winnerMentions}!`,
-                });
-            } else {
-                const newPingMsg = await channel.send({
-                    content: `🔄 **GIVEAWAY REROLL** 🔄 New winners for **${giveaway.prize}**: ${winnerMentions}!`,
-                });
-                updatedGiveaway.winnerPingMessageId = newPingMsg.id;
-            }
+            updatedGiveaway.winnerPingMessageId = await announceWinners(channel, updatedGiveaway, newWinners, existingPingMsg);
 
             logger.info(`Giveaway rerolled (message not found, but announced): ${messageId}`);
 
@@ -223,16 +215,7 @@ export default {
         const existingPingMsg = giveaway.winnerPingMessageId
             ? await channel.messages.fetch(giveaway.winnerPingMessageId).catch(() => null)
             : null;
-        if (existingPingMsg) {
-            await existingPingMsg.edit({
-                content: `🔄 **REROLL WINNERS** 🔄 CONGRATULATIONS ${winnerMentions}! You are the new winner(s) for the **${giveaway.prize}** giveaway! Please contact the host <@${giveaway.hostId}> to claim your prize.`,
-            });
-        } else {
-            const newPingMsg = await channel.send({
-                content: `🔄 **REROLL WINNERS** 🔄 CONGRATULATIONS ${winnerMentions}! You are the new winner(s) for the **${giveaway.prize}** giveaway! Please contact the host <@${giveaway.hostId}> to claim your prize.`,
-            });
-            updatedGiveaway.winnerPingMessageId = newPingMsg.id;
-        }
+        updatedGiveaway.winnerPingMessageId = await announceWinners(channel, updatedGiveaway, newWinners, existingPingMsg);
 
         logger.info(`Giveaway successfully rerolled: ${messageId} with ${newWinners.length} new winners`);
 

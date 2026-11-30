@@ -270,7 +270,7 @@ function bannerFileFor(giveaway) {
 /**
  * status: 'active' | 'ended' | 'reroll'.  Returns the options for channel.send() / message.edit().
  */
-export function buildGiveawayMessage(giveaway, status = 'active', winners = []) {
+export function buildGiveawayMessage(giveaway, status = 'active', winners = [], urlFor = (name) => `attachment://${name}`) {
     const isEnded = status === 'ended' || status === 'reroll';
     const count = Number(giveaway.winnerCount) || 1;
     const entries = new Set(giveaway.participants || []).size;
@@ -288,9 +288,10 @@ export function buildGiveawayMessage(giveaway, status = 'active', winners = []) 
 
     // 1. banner + line
     const banner = bannerFileFor(giveaway);
-    if (banner) {
+    const bannerUrl = banner ? urlFor(banner) : null;
+    if (bannerUrl) {
         container.addMediaGalleryComponents(
-            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${banner}`)),
+            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(bannerUrl)),
         );
     }
     container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
@@ -340,9 +341,10 @@ export function buildGiveawayMessage(giveaway, status = 'active', winners = []) 
 
     // 5. footer
     const footer = localAsset('giveaway-footer', ['gif', 'png', 'webp']);
-    if (footer) {
+    const footerUrl = footer ? urlFor(footer.name) : null;
+    if (footerUrl) {
         container.addMediaGalleryComponents(
-            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${footer.name}`)),
+            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(footerUrl)),
         );
     }
 
@@ -372,25 +374,92 @@ async function reuploadMessageFiles(message) {
     return files;
 }
 
+let lastEditError = null;
+/** The reason the last card update failed (null if it worked). Shown to admins so it can be fixed. */
+export function getLastEditError() { return lastEditError; }
+
 /**
- * Edit an existing giveaway message. Never throws: if Discord refuses, the exact reason is logged
- * (look for "Giveaway card update failed" in the bot console) and the giveaway carries on
- * (entries are saved, winners are still announced). Returns true when the card was updated.
+ * Edit an existing giveaway message. Never throws. It tries several ways to refresh the card, from
+ * the best one to the plainest, and logs why each failed ("Giveaway card update failed" in the bot
+ * console). Returns true when the card was updated.
  */
 export async function editGiveawayMessage(message, giveaway, status, winners = []) {
-    try {
-        const files = await reuploadMessageFiles(message);
-        await message.edit({
-            ...buildGiveawayMessage(giveaway, status, winners),
-            files,
-        });
-        return true;
-    } catch (error) {
-        logger.error(
-            `Giveaway card update failed: ${error?.message} | ${JSON.stringify(error?.rawError ?? {})}`,
-        );
-        return false;
+    const base = (urlFor) => buildGiveawayMessage(giveaway, status, winners, urlFor);
+    const existing = [...message.attachments.values()];
+    const urlByName = new Map(existing.map(a => [a.name, a.url]));
+
+    const attempts = [
+        // 1. upload the banner and footer again with the new card
+        ['re-upload files', async () => ({ ...base(), files: await reuploadMessageFiles(message) })],
+        // 2. keep the files that are already on the message
+        ['keep files', async () => ({ ...base(), attachments: existing.map(a => ({ id: a.id, filename: a.name })) })],
+        // 3. keep the files and point at their links
+        ['keep files by link', async () => ({
+            ...base(name => urlByName.get(name) ?? null),
+            attachments: existing.map(a => ({ id: a.id, filename: a.name })),
+        })],
+        // 4. last resort: card without pictures, so entries/winners still update
+        ['no pictures', async () => ({ ...base(() => null), attachments: [] })],
+    ];
+
+    const errors = [];
+    for (const [label, makePayload] of attempts) {
+        try {
+            await message.edit(await makePayload());
+            lastEditError = null;
+            if (errors.length) logger.warn(`Giveaway card updated using fallback "${label}" after: ${errors.join(' || ')}`);
+            return true;
+        } catch (error) {
+            const detail = `${label}: ${error?.message} ${JSON.stringify(error?.rawError?.errors ?? error?.rawError ?? {})}`;
+            errors.push(detail);
+            logger.error(`Giveaway card update failed (${detail})`);
+        }
     }
+    lastEditError = errors[errors.length - 1] || 'unknown error';
+    return false;
+}
+
+// ====================== WINNER ANNOUNCEMENT ======================
+const SUPPORT_URL = 'https://discord.com/channels/1571531373267779704/1571533963879518359';
+
+export function buildWinnerAnnouncement(giveaway, winners) {
+    const mentions = winners.map(id => `<@${id}>`).join(', ');
+    const embed = new EmbedBuilder()
+        .setColor(CARD_COLOR)
+        .setDescription(
+            `**🎉 Congratulations ${mentions} on winning a _${giveaway.prize}_!**\n` +
+            `╰ [__Contact Support__](${SUPPORT_URL}) to claim your prize.`,
+        );
+    return { embeds: [embed], allowedMentions: { parse: [] } };
+}
+
+/** Sends the winner message (or edits the earlier one on a reroll). Returns the message id. */
+export async function announceWinners(channel, giveaway, winners, existingMessage = null) {
+    const payload = buildWinnerAnnouncement(giveaway, winners);
+    if (existingMessage) {
+        await existingMessage.edit({ ...payload, content: null });
+        return existingMessage.id;
+    }
+    const sent = await channel.send(payload);
+    return sent.id;
+}
+
+// ====================== END ON TIME ======================
+const endTimers = new Map();
+const MAX_TIMER = 2 ** 31 - 1;
+
+/** Ends the giveaway the moment its time is up (the every-minute check is only a safety net). */
+export function scheduleGiveawayEnd(client, giveaway) {
+    const key = giveaway.messageId;
+    if (endTimers.has(key)) clearTimeout(endTimers.get(key));
+    const delay = Number(giveaway.endsAt || giveaway.endTime) - Date.now();
+    if (!Number.isFinite(delay) || delay > MAX_TIMER) return; // far away: the minute check will handle it
+    const timer = setTimeout(() => {
+        endTimers.delete(key);
+        checkGiveaways(client).catch(err => logger.error('Timed giveaway end failed:', err));
+    }, Math.max(delay, 0) + 400);
+    timer.unref?.();
+    endTimers.set(key, timer);
 }
 
 export function selectWinners(participants, winnerCount) {
@@ -501,7 +570,23 @@ export async function endGiveaway(client, giveaway, guildId, endedBy) {
     }
 }
 
+let checkRunning = false;
+let checkAgain = false;
+
 export async function checkGiveaways(client) {
+  if (checkRunning) { checkAgain = true; return; }
+  checkRunning = true;
+  try {
+    do {
+      checkAgain = false;
+      await runGiveawayCheck(client);
+    } while (checkAgain);
+  } finally {
+    checkRunning = false;
+  }
+}
+
+async function runGiveawayCheck(client) {
   try {
     if (!client.db) {
       logger.warn('Database not available for giveaway check');
@@ -560,9 +645,8 @@ export async function checkGiveaways(client) {
         }
 
         if (winners.length > 0) {
-          const winnerAnnouncement = `🎉 Congratulations ${winnerMentions}! You won the **${giveaway.prize || 'giveaway'}**! Please contact <@${giveaway.hostId}> to claim your prize.`;
-          const winnerPingMsg = await channel.send({ content: winnerAnnouncement });
-          giveaway.winnerPingMessageId = winnerPingMsg.id;
+          const winnerPingMsgId = await announceWinners(channel, giveaway, winners);
+          giveaway.winnerPingMessageId = winnerPingMsgId;
           await markGiveawayEnded(client, giveawayId, giveaway);
 
           try {

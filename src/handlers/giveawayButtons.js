@@ -12,7 +12,9 @@ import {
     selectWinners,
     isUserRateLimited,
     recordUserInteraction,
-    editGiveawayMessage
+    editGiveawayMessage,
+    getLastEditError,
+    announceWinners
 } from '../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 
@@ -73,7 +75,13 @@ export const giveawayJoinHandler = {
                 });
 
                 // Refresh the card AFTER answering, so the click never times out.
-                await editGiveawayMessage(interaction.message, giveaway, 'active');
+                const refreshed = await editGiveawayMessage(interaction.message, giveaway, 'active');
+                if (!refreshed && interaction.member?.permissions?.has(PermissionFlagsBits.ManageGuild)) {
+                    await interaction.followUp({
+                        content: `⚠️ Your entry was saved, but I could not refresh the giveaway card. Reason (send this to the developer):\n\`\`\`${String(getLastEditError()).slice(0, 1500)}\`\`\``,
+                        flags: MessageFlags.Ephemeral,
+                    }).catch(() => {});
+                }
             });
         } catch (error) {
             logger.error('Error in giveaway join handler:', error);
@@ -139,6 +147,10 @@ export const giveawayEndHandler = {
             logger.info(`Giveaway ended via button by ${interaction.user.tag}: ${interaction.message.id}`);
 
             await editGiveawayMessage(interaction.message, giveaway, 'ended', winners);
+            if (winners.length > 0) {
+                giveaway.winnerPingMessageId = await announceWinners(interaction.channel, giveaway, winners).catch(() => null);
+                await saveGiveaway(client, interaction.guildId, giveaway);
+            }
 
             try {
                 await logEvent({
@@ -256,6 +268,8 @@ export const giveawayRerollHandler = {
             logger.info(`Giveaway rerolled via button by ${interaction.user.tag}: ${interaction.message.id}`);
 
             await editGiveawayMessage(interaction.message, giveaway, 'reroll', newWinners);
+            giveaway.winnerPingMessageId = await announceWinners(interaction.channel, giveaway, newWinners).catch(() => giveaway.winnerPingMessageId);
+            await saveGiveaway(client, interaction.guildId, giveaway);
 
             try {
                 await logEvent({

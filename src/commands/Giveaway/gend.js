@@ -5,7 +5,8 @@ import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getGuildGiveaways, saveGiveaway } from '../../utils/giveaways.js';
 import { 
     endGiveaway as endGiveawayService,
-    editGiveawayMessage
+    editGiveawayMessage,
+    announceWinners
 } from '../../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
@@ -122,10 +123,8 @@ export default {
             const winnerMentions = winners
                 .map((id) => `<@${id}>`)
                 .join(",");
-            const winnerPingMsg = await channel.send({
-                content: `🎉 CONGRATULATIONS ${winnerMentions}! You won the **${updatedGiveaway.prize}** giveaway! Please contact the host <@${updatedGiveaway.hostId}> to claim your prize.`,
-            });
-            updatedGiveaway.winnerPingMessageId = winnerPingMsg.id;
+            const winnerPingMsgId = await announceWinners(channel, updatedGiveaway, winners);
+            updatedGiveaway.winnerPingMessageId = winnerPingMsgId;
             await saveGiveaway(interaction.client, interaction.guildId, updatedGiveaway);
 
             logger.info(`Giveaway ended with ${winners.length} winner(s): ${messageId}`);
