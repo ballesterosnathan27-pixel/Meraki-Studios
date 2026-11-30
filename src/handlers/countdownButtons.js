@@ -1,20 +1,17 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionFlagsBits } from 'discord.js';
-import { successEmbed } from '../utils/embeds.js';
+import { EmbedBuilder, MessageFlags } from 'discord.js';
 import { logger } from '../utils/logger.js';
 
-import { replyUserError, ErrorTypes } from '../utils/errorHandler.js';
-function createControlButtons(countdownId, isPaused = false) {
-    return new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setCustomId(`countdown_pause:${countdownId}`)
-            .setLabel(isPaused ? "▶️ Resume" : "⏸️ Pause")
-            .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-            .setCustomId(`countdown_cancel:${countdownId}`)
-            .setLabel("❌ Cancel")
-            .setStyle(ButtonStyle.Danger),
-    );
-}
+// ===================== LOOK OF THE COUNTDOWN (edit these if you like) =====================
+const COUNTDOWN_COLOR = 0xFEDE00;         // yellow  #FEDE00
+const BAR_SEGMENTS = 12;                  // length of the progress bar
+const BAR_FILLED = '🟨';
+const BAR_HEAD = '🟧';                   // the glowing tip of the bar (alternates with the filled colour)
+const BAR_EMPTY = '⬛';
+const HOURGLASS_FRAMES = ['⏳', '⌛'];     // the hourglass "flips" on every update
+// ==========================================================================================
+
+// Discord error codes that mean "this countdown can never be updated again" (message/channel deleted, no access)
+const FATAL_DISCORD_CODES = new Set([10003, 10008, 50001, 50013]);
 
 function formatTime(seconds) {
     const d = Math.floor(seconds / 86400);
@@ -23,84 +20,79 @@ function formatTime(seconds) {
     const s = seconds % 60;
 
     const clock = [
-        d > 0 || h > 0 ? h.toString().padStart(2, "0") : null,
-        m.toString().padStart(2, "0"),
-        s.toString().padStart(2, "0"),
+        d > 0 || h > 0 ? h.toString().padStart(2, '0') : null,
+        m.toString().padStart(2, '0'),
+        s.toString().padStart(2, '0'),
     ]
         .filter(Boolean)
-        .join(":");
+        .join(':');
 
     // Multi-day countdowns read like "2d 03:15:09"
     return d > 0 ? `${d}d ${clock}` : clock;
 }
 
-// Short countdowns tick every second. Long ones update less often so the bot does not edit the
-// same message tens of thousands of times (and stay well inside Discord's rate limits).
-function getUpdateInterval(remainingMs) {
-    if (remainingMs > 24 * 60 * 60 * 1000) return 30000;
-    if (remainingMs > 60 * 60 * 1000) return 10000;
-    return 1000;
+function buildProgressBar(fraction, frame) {
+    const filled = Math.min(BAR_SEGMENTS, Math.max(0, Math.floor(fraction * BAR_SEGMENTS)));
+    const segments = [];
+    for (let i = 0; i < BAR_SEGMENTS; i++) {
+        if (i < filled) {
+            // the last filled square pulses, so the bar looks alive
+            const isHead = i === filled - 1 && filled < BAR_SEGMENTS;
+            segments.push(isHead && frame % 2 === 1 ? BAR_HEAD : BAR_FILLED);
+        } else {
+            segments.push(BAR_EMPTY);
+        }
+    }
+    return segments.join('');
 }
 
-function startCountdown(countdownId, countdownData, activeCountdowns) {
-    if (countdownData.interval) {
-        clearInterval(countdownData.interval);
-        countdownData.interval = null;
+/**
+ * Builds one "frame" of the animated countdown card.
+ * Every update changes: the flipping hourglass, the big digits, the pulsing progress bar,
+ * and (in the last 10 seconds) the flashing warning icon.
+ */
+function buildCountdownEmbed({ title, remainingMs, totalMs, endTime, frame = 0, finished = false }) {
+    const endUnix = Math.floor(endTime / 1000);
+    const remainingSeconds = finished ? 0 : Math.ceil(remainingMs / 1000);
+    const fraction = finished || totalMs <= 0 ? 1 : Math.min(1, Math.max(0, 1 - remainingMs / totalMs));
+    const percent = finished ? 100 : Math.floor(fraction * 100);
+    const bar = buildProgressBar(fraction, frame);
+
+    const embed = new EmbedBuilder().setColor(COUNTDOWN_COLOR);
+
+    if (finished) {
+        embed
+            .setTitle(`🎉 ${title}`.slice(0, 256))
+            .setDescription([
+                '# 00:00',
+                `${bar}  **100%**`,
+                "🎉 **Time's up!**",
+                `-# Ended <t:${endUnix}:R>`,
+            ].join('\n'));
+        return embed;
     }
 
-    logger.info(`Countdown started: ${countdownData.title} (${countdownData.remainingTime / 1000}s remaining)`);
+    const urgent = remainingSeconds <= 10;
+    const warning = urgent ? `${frame % 2 === 0 ? '🔥' : '⚠️'} ` : '';
 
-    countdownData.interval = setInterval(async () => {
-        try {
-            if (countdownData.isPaused) return;
+    embed
+        .setTitle(`${HOURGLASS_FRAMES[frame % HOURGLASS_FRAMES.length]} ${title}`.slice(0, 256))
+        .setDescription([
+            '-# TIME REMAINING',
+            `# ${warning}${formatTime(remainingSeconds)}`,
+            `${bar}  **${percent}%**`,
+            `-# Ends <t:${endUnix}:R> • <t:${endUnix}:T>`,
+        ].join('\n'));
 
-            const now = Date.now();
-            const remaining = Math.max(0, countdownData.endTime - now);
-            countdownData.remainingTime = remaining;
+    return embed;
+}
 
-            if (now - countdownData.lastUpdate >= getUpdateInterval(remaining)) {
-                countdownData.lastUpdate = now;
-
-                const embed = successEmbed(
-                    `⏱️ ${countdownData.title}`,
-                    `Time remaining: **${formatTime(Math.ceil(remaining / 1000))}**`,
-                );
-
-                try {
-                    await countdownData.message.edit({
-                        embeds: [embed],
-                        components: [
-                            createControlButtons(
-                                countdownId,
-                                countdownData.isPaused,
-                            ),
-                        ],
-                    });
-                } catch (error) {
-                    logger.error("Error updating countdown message:", error);
-                }
-            }
-
-            if (remaining <= 0) {
-                clearInterval(countdownData.interval);
-
-                const finishedEmbed = successEmbed(
-                    `⏱️ ${countdownData.title} (Finished!)`,
-                    "⏰ Time's up!",
-                );
-
-                await countdownData.message.edit({
-                    embeds: [finishedEmbed],
-                    components: [],
-                });
-
-                cleanupCountdown(countdownId, activeCountdowns);
-            }
-        } catch (error) {
-            logger.error("Countdown update error:", error);
-            cleanupCountdown(countdownId, activeCountdowns);
-        }
-    }, 100);
+// Short countdowns update every second. Long ones update less often so the bot does not edit the
+// same message tens of thousands of times (and stays well inside Discord's rate limits).
+function getUpdateStepSeconds(remainingMs) {
+    if (remainingMs > 24 * 60 * 60 * 1000) return 30;
+    if (remainingMs > 60 * 60 * 1000) return 10;
+    return 1;
 }
 
 function cleanupCountdown(countdownId, activeCountdowns) {
@@ -111,94 +103,88 @@ function cleanupCountdown(countdownId, activeCountdowns) {
     }
 }
 
-async function countdownButtonHandler(interaction, client, args) {
-    try {
-        const { activeCountdowns } = await import('../commands/Tools/countdown.js');
-        const action = args[0];
-        const countdownId = args[1];
+function startCountdown(countdownId, countdownData, activeCountdowns) {
+    if (countdownData.interval) {
+        clearInterval(countdownData.interval);
+        countdownData.interval = null;
+    }
 
-        const countdownData = activeCountdowns.get(countdownId);
-        if (!countdownData) {
-            return await interaction.reply({
-                content: "This countdown has expired or was cancelled.",
-                flags: ["Ephemeral"],
-            });
-        }
+    logger.info(`Countdown started: ${countdownData.title} (${Math.round((countdownData.endTime - Date.now()) / 1000)}s remaining)`);
 
-        if (!interaction.member.permissions.has(PermissionFlagsBits.ManageMessages)) {
-            return await interaction.reply({
-                content: 'You need the "Manage Messages" permission to control countdowns.',
-                flags: ["Ephemeral"],
-            });
-        }
+    countdownData.frame = countdownData.frame ?? 0;
+    countdownData.editing = false;
+    countdownData.lastRenderedSecond = countdownData.lastRenderedSecond
+        ?? Math.ceil((countdownData.endTime - Date.now()) / 1000);
 
-        switch (action) {
-            case "pause":
-                if (countdownData.isPaused) {
-                    countdownData.isPaused = false;
-                    countdownData.endTime = Date.now() + countdownData.remainingTime;
-                    startCountdown(countdownId, countdownData, activeCountdowns);
+    // Checks 4x per second so every second is shown on time, but only edits when the display changes.
+    countdownData.interval = setInterval(async () => {
+        if (countdownData.editing) return; // previous edit still running (e.g. rate limited)
 
-                    const currentEmbed = countdownData.message.embeds[0];
-                    await countdownData.message.edit({
-                        embeds: [currentEmbed],
-                        components: [createControlButtons(countdownId, false)],
-                    });
+        try {
+            const remaining = Math.max(0, countdownData.endTime - Date.now());
+            countdownData.remainingTime = remaining;
 
-                    await interaction.reply({
-                        content: "▶️ Countdown resumed!",
-                        flags: ["Ephemeral"],
-                    });
-                } else {
-                    clearInterval(countdownData.interval);
-                    countdownData.isPaused = true;
-                    countdownData.remainingTime = countdownData.endTime - Date.now();
-
-                    const currentEmbed = countdownData.message.embeds[0];
-                    await countdownData.message.edit({
-                        embeds: [currentEmbed],
-                        components: [createControlButtons(countdownId, true)],
-                    });
-
-                    await interaction.reply({
-                        content: "⏸️ Countdown paused!",
-                        flags: ["Ephemeral"],
-                    });
-                }
-                break;
-
-            case "cancel":
+            // ---- finished ----
+            if (remaining <= 0) {
+                countdownData.editing = true;
                 clearInterval(countdownData.interval);
 
-                const embed = successEmbed(
-                    `⏱️ ${countdownData.title} (Cancelled)`,
-                    "The countdown was cancelled.",
-                );
-
                 await countdownData.message.edit({
-                    embeds: [embed],
-                    components: [],
+                    embeds: [buildCountdownEmbed({
+                        title: countdownData.title,
+                        remainingMs: 0,
+                        totalMs: countdownData.totalTime,
+                        endTime: countdownData.endTime,
+                        finished: true,
+                    })],
                 });
 
                 cleanupCountdown(countdownId, activeCountdowns);
+                return;
+            }
 
-                await interaction.reply({
-                    content: "❌ Countdown cancelled!",
-                    flags: ["Ephemeral"],
-                });
-                break;
+            // ---- normal tick ----
+            const displaySeconds = Math.ceil(remaining / 1000);
+            const step = getUpdateStepSeconds(remaining);
+            if (countdownData.lastRenderedSecond - displaySeconds < step) return;
+
+            countdownData.editing = true;
+            countdownData.lastRenderedSecond = displaySeconds;
+            countdownData.frame += 1;
+
+            await countdownData.message.edit({
+                embeds: [buildCountdownEmbed({
+                    title: countdownData.title,
+                    remainingMs: remaining,
+                    totalMs: countdownData.totalTime,
+                    endTime: countdownData.endTime,
+                    frame: countdownData.frame,
+                })],
+            });
+        } catch (error) {
+            if (FATAL_DISCORD_CODES.has(error?.code)) {
+                logger.warn('Countdown stopped because its message can no longer be updated', { code: error.code });
+                cleanupCountdown(countdownId, activeCountdowns);
+            } else {
+                logger.error('Countdown update error:', error);
+            }
+        } finally {
+            countdownData.editing = false;
         }
+    }, 250);
+}
+
+// Old countdown messages (from before the buttons were removed) may still show Pause/Cancel buttons.
+async function countdownButtonHandler(interaction) {
+    try {
+        await interaction.reply({
+            content: 'Countdown controls have been removed. This countdown can no longer be paused or cancelled.',
+            flags: MessageFlags.Ephemeral,
+        });
     } catch (error) {
         logger.error('Countdown button handler error:', error);
-        try {
-            if (!interaction.replied && !interaction.deferred) {
-                await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: 'An error occurred controlling the countdown.' });
-            }
-        } catch (err) {
-            logger.error('Failed to send error message:', err);
-        }
     }
 }
 
-export { createControlButtons, formatTime, startCountdown, cleanupCountdown, countdownButtonHandler };
+export { formatTime, buildCountdownEmbed, startCountdown, cleanupCountdown, countdownButtonHandler };
 export default countdownButtonHandler;

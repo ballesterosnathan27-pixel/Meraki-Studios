@@ -1,8 +1,7 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
-import { successEmbed } from '../../utils/embeds.js';
 import { logger } from '../../utils/logger.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
-import { createControlButtons, formatTime, startCountdown } from '../../handlers/countdownButtons.js';
+import { buildCountdownEmbed, startCountdown } from '../../handlers/countdownButtons.js';
 
 const activeCountdowns = new Map();
 
@@ -54,7 +53,8 @@ export default {
         ),
 
     async execute(interaction) {
-        const deferSuccess = await InteractionHelper.safeDefer(interaction);
+        // Private "thinking" state: we delete it at the end so only the countdown card is visible.
+        const deferSuccess = await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
         if (!deferSuccess) {
             logger.warn(`Countdown interaction defer failed`, {
                 userId: interaction.user.id,
@@ -80,37 +80,32 @@ export default {
             throw new Error("Countdown cannot be longer than 30 days.");
         }
 
-        const endTime = Date.now() + totalSeconds * 1000;
+        const totalMs = totalSeconds * 1000;
+        const endTime = Date.now() + totalMs;
         const countdownId = `${interaction.channelId}-${Date.now()}`;
 
-        const row = createControlButtons(countdownId);
-
-        const initialEmbed = successEmbed(
-            `⏱️ ${title}`,
-            `Time remaining: **${formatTime(totalSeconds)}**`,
-        );
-
         const message = await interaction.channel.send({
-            embeds: [initialEmbed],
-            components: [row],
+            embeds: [
+                buildCountdownEmbed({ title, remainingMs: totalMs, totalMs, endTime, frame: 0 }),
+            ],
         });
 
         const countdownData = {
             message,
             endTime,
-            remainingTime: totalSeconds * 1000,
-            isPaused: false,
+            remainingTime: totalMs,
+            totalTime: totalMs,
             title,
-            lastUpdate: Date.now(),
+            frame: 0,
+            lastRenderedSecond: totalSeconds,
+            editing: false,
             interval: null,
         };
 
         activeCountdowns.set(countdownId, countdownData);
         startCountdown(countdownId, countdownData, activeCountdowns);
 
-        await InteractionHelper.safeEditReply(interaction, {
-            content: "✅ Countdown started!",
-            flags: MessageFlags.Ephemeral,
-        });
+        // Remove the private "Countdown started!" message: only the countdown card stays.
+        await interaction.deleteReply().catch(() => {});
     },
 };
