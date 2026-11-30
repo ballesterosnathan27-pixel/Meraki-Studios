@@ -1,6 +1,14 @@
 // giveawayService.js
 
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import {
+    EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags,
+    AttachmentBuilder, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder,
+    SectionBuilder, SeparatorBuilder, SeparatorSpacingSize, TextDisplayBuilder, ThumbnailBuilder,
+} from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { TitanBotError, ErrorTypes } from '../utils/errorHandler.js';
 import { getColor, botConfig } from '../config/bot.js';
@@ -216,6 +224,143 @@ export function createGiveawayButtons(ended = false) {
     }
 }
 
+
+// ====================== GIVEAWAY CARD (same style as the /review card) ======================
+const GIFT_EMOJI = '<:gift:1576863536271859792>';
+const CARD_COLOR = 0xFEDE00;
+const ASSET_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets');
+const DEFAULT_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
+export const GIVEAWAY_BANNER_PREFIX = 'giveaway-banner';
+
+function localAsset(baseName, exts) {
+    for (const ext of exts) {
+        const file = `${baseName}.${ext}`;
+        const full = path.join(ASSET_DIR, file);
+        if (fs.existsSync(full)) return { name: file, full };
+    }
+    return null;
+}
+
+/**
+ * Files that must be uploaded together with a NEW giveaway message.
+ * (Edits keep the files that are already on the message.)
+ *   banner: the image the host picked (bannerBuffer/bannerName), else src/assets/giveaway-banner.*
+ *   footer: src/assets/giveaway-footer.gif
+ */
+export function getGiveawayFiles({ bannerBuffer, bannerName } = {}) {
+    const files = [];
+    if (bannerBuffer && bannerName) {
+        files.push(new AttachmentBuilder(bannerBuffer, { name: bannerName }));
+    } else {
+        const def = localAsset(GIVEAWAY_BANNER_PREFIX, ['png', 'webp', 'jpg', 'jpeg', 'gif']);
+        if (def) files.push(new AttachmentBuilder(def.full, { name: def.name }));
+    }
+    const footer = localAsset('giveaway-footer', ['gif', 'png', 'webp']);
+    if (footer) files.push(new AttachmentBuilder(footer.full, { name: footer.name }));
+    return files;
+}
+
+/** Name of the banner file stored on a giveaway (set when it is created). */
+function bannerFileFor(giveaway) {
+    if (giveaway.bannerFile) return giveaway.bannerFile;
+    const def = localAsset(GIVEAWAY_BANNER_PREFIX, ['png', 'webp', 'jpg', 'jpeg', 'gif']);
+    return def ? def.name : null;
+}
+
+/**
+ * status: 'active' | 'ended' | 'reroll'.  Returns the options for channel.send() / message.edit().
+ */
+export function buildGiveawayMessage(giveaway, status = 'active', winners = []) {
+    const isEnded = status === 'ended' || status === 'reroll';
+    const count = Number(giveaway.winnerCount) || 1;
+    const entries = new Set(giveaway.participants || []).size;
+    const endMs = Number(giveaway.endsAt || giveaway.endTime);
+    const unix = Math.floor(endMs / 1000);
+    const hostName = String(giveaway.hostName || 'Unknown').slice(0, 60);
+    const avatar = giveaway.hostAvatar || DEFAULT_AVATAR;
+    const winnerLabel = count === 1 ? 'Winner' : 'Winners';
+
+    const winnersValue = isEnded
+        ? (winners.length ? winners.map(id => `<@${id}>`).join(', ') : 'No valid entries')
+        : String(count);
+
+    const container = new ContainerBuilder().setAccentColor(CARD_COLOR);
+
+    // 1. banner + line
+    const banner = bannerFileFor(giveaway);
+    if (banner) {
+        container.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${banner}`)),
+        );
+    }
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+
+    // 2. details, host picture on the side
+    const text = [
+        `### ${GIFT_EMOJI} Giveaway`,
+        `**Giveaway:** ${giveaway.prize}`,
+        `**Entries:** ${entries}`,
+        `**${winnerLabel}:** ${winnersValue}`,
+    ].join('\n');
+    container.addSectionComponents(
+        new SectionBuilder()
+            .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
+            .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatar)),
+    );
+
+    // 3. "Ends ..." on the left, "Hosted by" on the right (a button that opens the host's profile)
+    const endsText = isEnded
+        ? `**Ended:** <t:${unix}:R> (<t:${unix}:f>)`
+        : `**Ends:** <t:${unix}:R> (<t:${unix}:f>)`;
+    container.addSectionComponents(
+        new SectionBuilder()
+            .addTextDisplayComponents(new TextDisplayBuilder().setContent(endsText))
+            .setButtonAccessory(
+                new ButtonBuilder()
+                    .setLabel(`Hosted by: ${hostName}`)
+                    .setURL(`https://discord.com/users/${giveaway.hostId}`)
+                    .setStyle(ButtonStyle.Link),
+            ),
+    );
+
+    // 4. buttons
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+    const row = new ActionRowBuilder();
+    if (isEnded) {
+        row.addComponents(
+            new ButtonBuilder().setCustomId('giveaway_reroll').setLabel('🎲 Reroll').setStyle(ButtonStyle.Secondary),
+            new ButtonBuilder().setCustomId('giveaway_view').setLabel('👁️ View Winners').setStyle(ButtonStyle.Primary),
+        );
+    } else {
+        row.addComponents(
+            new ButtonBuilder().setCustomId('giveaway_join').setLabel('🎉 Enter Giveaway').setStyle(ButtonStyle.Success),
+        );
+    }
+    container.addActionRowComponents(row);
+
+    // 5. footer
+    const footer = localAsset('giveaway-footer', ['gif', 'png', 'webp']);
+    if (footer) {
+        container.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${footer.name}`)),
+        );
+    }
+
+    return {
+        components: [container],
+        flags: MessageFlags.IsComponentsV2,
+        allowedMentions: { parse: [] }, // show mentions without pinging
+    };
+}
+
+/** Edit an existing giveaway message, keeping the banner/footer files that are already on it. */
+export function editGiveawayMessage(message, giveaway, status, winners = []) {
+    return message.edit({
+        ...buildGiveawayMessage(giveaway, status, winners),
+        attachments: [...message.attachments.values()],
+    });
+}
+
 export function selectWinners(participants, winnerCount) {
     if (!Array.isArray(participants) || participants.length === 0) {
         return [];
@@ -238,7 +383,7 @@ export function selectWinners(participants, winnerCount) {
         
         const shuffled = [...uniqueParticipants];
         for (let i = shuffled.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
+            const j = crypto.randomInt(i + 1);
             [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
         }
         return shuffled.slice(0, requested);
@@ -369,12 +514,8 @@ export async function checkGiveaways(client) {
           ? winners.map(id => `<@${id}>`).join(', ')
           : 'No valid entries!';
 
-        const endedEmbed = createGiveawayEmbed(giveaway, 'ended', winners);
 
-        await message.edit({
-          embeds: [endedEmbed],
-          components: [createGiveawayButtons(true)]
-        });
+        await editGiveawayMessage(message, giveaway, 'ended', winners);
 
         giveaway.ended = true;
         giveaway.isEnded = true;

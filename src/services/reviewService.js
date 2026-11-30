@@ -29,10 +29,10 @@ const ACCENT_COLOR = 0xFEDE00;
  * (permanent, recommended). If the files are not there, it falls back to the links below.
  * Discord upload links EXPIRE after a while, so please add the files to src/assets/.
  *   banner file: src/assets/review-banner.png  (or .webp / .jpg / .gif)
- *   footer file: src/assets/review-footer-black.gif  (or .png / .webp / .jpg)
+ *   footer file: src/assets/review-footer.gif  (or .png / .webp / .jpg)
  */
 const BANNER_FALLBACK_URL = 'https://media.discordapp.net/attachments/1572073615560802426/1572540247382958210/Meraki_feedback.png?ex=6b0c957b&is=6b0b43fb&hm=1d11dfebcb111f7a07098f081392230a3a20c539cc40a5f4fdf4195e4f51b774&format=webp&quality=lossless';
-const FOOTER_FALLBACK_URL = 'https://media.discordapp.net/attachments/1571886706167119953/1572111175313920061/meraki_banner_black_2500x100.gif?ex=6b0d0020&is=6b0baea0&hm=7fc12571b7ba5f48d3ae0fc67e4436671989636d609252adc56b89e0e7adb5d3';
+const FOOTER_FALLBACK_URL = 'https://media.discordapp.net/attachments/1571886706167119953/1572110992803111022/meraki_banner_blue_2500x100.gif?ex=6b0cfff5&is=6b0bae75&hm=38361ac9dd7083bad3c9a67f654a298b3a508ff6b9b810b561c3bf7b8982458c';
 
 /**
  * Custom emoji shown before "Customer Review". It must be an emoji the bot can use:
@@ -40,12 +40,6 @@ const FOOTER_FALLBACK_URL = 'https://media.discordapp.net/attachments/1571886706
  * "Use External Emojis" permission in the review channel).
  */
 const TITLE_EMOJI = '<:user:1576625688662909060>';
-
-/** Only members with this role can be named as the designer on a review. */
-export const DESIGNER_ROLE_ID = '1572961140332560424';
-
-/** How many designers one review can name. */
-export const MAX_DESIGNERS = 4;
 
 /** Emojis on the vote buttons. */
 const UP_EMOJI = '⬆️';
@@ -152,16 +146,6 @@ export async function fetchReviewer(client, userId) {
     }
 }
 
-// ---------- designers ----------
-/** Returns the unique user ids pinged in a piece of text, in the order they appear. */
-export function extractMentionIds(text) {
-    const ids = [];
-    for (const match of String(text ?? '').matchAll(/<@!?(\d{15,25})>/g)) {
-        if (!ids.includes(match[1])) ids.push(match[1]);
-    }
-    return ids;
-}
-
 // ---------- images ----------
 /** Uses src/assets/<name>.<ext> if it exists, otherwise the fallback link. */
 function resolveImage(baseName, extensions, fallbackUrl) {
@@ -190,7 +174,7 @@ export function buildReviewMessage({ review, user, votes = { up: 0, down: 0 } })
     const customerName = String(user?.globalName ?? user?.username ?? 'Unknown').slice(0, 60);
 
     const banner = resolveImage('review-banner', ['png', 'webp', 'jpg', 'jpeg', 'gif'], BANNER_FALLBACK_URL);
-    const footer = resolveImage('review-footer-black', ['gif', 'png', 'webp', 'jpg', 'jpeg'], FOOTER_FALLBACK_URL);
+    const footer = resolveImage('review-footer', ['gif', 'png', 'webp', 'jpg', 'jpeg'], FOOTER_FALLBACK_URL);
 
     const container = new ContainerBuilder().setAccentColor(ACCENT_COLOR);
 

@@ -5,8 +5,7 @@ import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getGuildGiveaways, saveGiveaway } from '../../utils/giveaways.js';
 import { 
     endGiveaway as endGiveawayService,
-    createGiveawayEmbed, 
-    createGiveawayButtons 
+    editGiveawayMessage
 } from '../../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
@@ -117,14 +116,7 @@ export default {
             updatedGiveaway,
         );
 
-        const newEmbed = createGiveawayEmbed(updatedGiveaway, "ended", winners);
-        const newRow = createGiveawayButtons(true);
-
-        await message.edit({
-            content: "🎉 **GIVEAWAY ENDED** 🎉",
-            embeds: [newEmbed],
-            components: [newRow],
-        });
+        await editGiveawayMessage(message, updatedGiveaway, "ended", winners);
 
         if (winners.length > 0) {
             const winnerMentions = winners

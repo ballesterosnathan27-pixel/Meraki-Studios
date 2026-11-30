@@ -5,8 +5,7 @@ import { TitanBotError, ErrorTypes } from '../../utils/errorHandler.js';
 import { getGuildGiveaways, saveGiveaway } from '../../utils/giveaways.js';
 import { 
     selectWinners,
-    createGiveawayEmbed, 
-    createGiveawayButtons 
+    editGiveawayMessage
 } from '../../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
@@ -215,14 +214,7 @@ export default {
             updatedGiveaway,
         );
 
-        const newEmbed = createGiveawayEmbed(updatedGiveaway, "reroll", newWinners);
-        const newRow = createGiveawayButtons(true);
-
-        await message.edit({
-            content: "🔄 **GIVEAWAY REROLLED** 🔄",
-            embeds: [newEmbed],
-            components: [newRow],
-        });
+        await editGiveawayMessage(message, updatedGiveaway, "reroll", newWinners);
 
         const winnerMentions = newWinners
             .map((id) => `<@${id}>`)

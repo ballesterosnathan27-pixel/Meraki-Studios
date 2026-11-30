@@ -12,8 +12,7 @@ import {
     selectWinners,
     isUserRateLimited,
     recordUserInteraction,
-    createGiveawayEmbed,
-    createGiveawayButtons
+    editGiveawayMessage
 } from '../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../services/loggingService.js';
 
@@ -63,13 +62,7 @@ export const giveawayJoinHandler = {
 
                 logger.debug(`User ${interaction.user.tag} joined giveaway ${interaction.message.id}`);
 
-                const updatedEmbed = createGiveawayEmbed(giveaway, 'active');
-                const updatedRow = createGiveawayButtons(false);
-
-                await interaction.message.edit({
-                    embeds: [updatedEmbed],
-                    components: [updatedRow]
-                });
+                await editGiveawayMessage(interaction.message, giveaway, 'active');
 
                 await interaction.reply({
                     embeds: [
@@ -144,14 +137,7 @@ export const giveawayEndHandler = {
 
             logger.info(`Giveaway ended via button by ${interaction.user.tag}: ${interaction.message.id}`);
 
-            const updatedEmbed = createGiveawayEmbed(giveaway, 'ended', winners);
-            const updatedRow = createGiveawayButtons(true);
-
-            await interaction.message.edit({
-                content: '🎉 **GIVEAWAY ENDED** 🎉',
-                embeds: [updatedEmbed],
-                components: [updatedRow]
-            });
+            await editGiveawayMessage(interaction.message, giveaway, 'ended', winners);
 
             try {
                 await logEvent({
@@ -268,14 +254,7 @@ export const giveawayRerollHandler = {
 
             logger.info(`Giveaway rerolled via button by ${interaction.user.tag}: ${interaction.message.id}`);
 
-            const updatedEmbed = createGiveawayEmbed(giveaway, 'reroll', newWinners);
-            const updatedRow = createGiveawayButtons(true);
-
-            await interaction.message.edit({
-                content: '🔄 **GIVEAWAY REROLLED** 🔄',
-                embeds: [updatedEmbed],
-                components: [updatedRow]
-            });
+            await editGiveawayMessage(interaction.message, giveaway, 'reroll', newWinners);
 
             try {
                 await logEvent({

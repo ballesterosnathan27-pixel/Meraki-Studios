@@ -3,41 +3,17 @@ import {
     SlashCommandBuilder,
     MessageFlags,
 } from 'discord.js';
-import {
-    DESIGNER_ROLE_ID,
-    MAX_DESIGNERS,
-    buildReviewMessage,
-    ensureReviewTables,
-    extractMentionIds,
-} from '../../../services/reviewService.js';
+import { buildReviewMessage, ensureReviewTables } from '../../../services/reviewService.js';
 
-const STAR_CHOICES = [1, 2, 3, 4, 5].map(count => ({
-    name: `${'⭐'.repeat(count)} ${count} star${count === 1 ? '' : 's'}`,
-    value: count,
-}));
+// The designer you pick must be a member who has this role.
+const DESIGNER_ROLE_ID = '1572961140332560424';
 
-// Members of the designer role are cached for a few minutes so the picker answers fast.
-const MEMBER_REFRESH_MS = 10 * 60 * 1000;
-const lastMemberRefresh = new Map();
-
-async function getDesignerMembers(guild) {
-    const role = guild.roles.cache.get(DESIGNER_ROLE_ID)
-        ?? await guild.roles.fetch(DESIGNER_ROLE_ID).catch(() => null);
-    if (!role) return [];
-
-    const lastRefresh = lastMemberRefresh.get(guild.id) ?? 0;
-    if (Date.now() - lastRefresh > MEMBER_REFRESH_MS) {
-        lastMemberRefresh.set(guild.id, Date.now());
-        const refresh = guild.members.fetch().catch(() => null);
-        // Autocomplete must answer within 3 seconds, so never wait longer than ~2 seconds.
-        await Promise.race([refresh, new Promise(resolve => setTimeout(resolve, 2000))]);
-    }
-
-    return [...role.members.values()];
-}
-
-function memberName(member) {
-    return member.displayName ?? member.user?.globalName ?? member.user?.username ?? 'Unknown';
+function memberHasRole(member, roleId) {
+    if (!member?.roles) return false;
+    // A full GuildMember has roles.cache; a partial one has a plain array of role ids.
+    return Array.isArray(member.roles)
+        ? member.roles.includes(roleId)
+        : Boolean(member.roles.cache?.has(roleId));
 }
 
 export default {
@@ -50,18 +26,22 @@ export default {
                 .setName('rating')
                 .setDescription('Rate your experience from 1 to 5 stars')
                 .setRequired(true)
-                .setMinValue(1)
-                .setMaxValue(5)
-                .setAutocomplete(true)
+                // Pick from the list, or type the number (typing "4" narrows the list to 4 Stars).
+                .addChoices(
+                    { name: '⭐ 1 Star', value: 1 },
+                    { name: '⭐⭐ 2 Stars', value: 2 },
+                    { name: '⭐⭐⭐ 3 Stars', value: 3 },
+                    { name: '⭐⭐⭐⭐ 4 Stars', value: 4 },
+                    { name: '⭐⭐⭐⭐⭐ 5 Stars', value: 5 },
+                )
         )
 
-        .addStringOption(option =>
+        // Ping the designer: this is a member picker, and the person must have the designer role.
+        .addUserOption(option =>
             option
                 .setName('designer')
                 .setDescription('Name of the designer who handled your order')
                 .setRequired(true)
-                .setMaxLength(100)
-                .setAutocomplete(true)
         )
 
         .addStringOption(option =>
@@ -71,67 +51,6 @@ export default {
                 .setRequired(true)
                 .setMaxLength(1000)
         ),
-
-    // Suggestions for the rating (1-5 stars, or just type the number) and the designer picker.
-    async autocomplete(interaction) {
-        const focused = interaction.options.getFocused(true);
-
-        if (focused.name === 'rating') {
-            const typed = String(focused.value ?? '').trim().toLowerCase();
-            const matches = typed
-                ? STAR_CHOICES.filter(choice =>
-                    String(choice.value).startsWith(typed) || choice.name.toLowerCase().includes(typed))
-                : STAR_CHOICES;
-            return interaction.respond(matches.length ? matches : STAR_CHOICES);
-        }
-
-        if (focused.name === 'designer') {
-            if (!interaction.guild) return interaction.respond([]);
-
-            const raw = String(focused.value ?? '');
-            const pickedIds = extractMentionIds(raw);
-            const query = raw.replace(/<@!?\d+>/g, '').trim().toLowerCase();
-            const designers = await getDesignerMembers(interaction.guild);
-
-            const nameOf = id => {
-                const member = interaction.guild.members.cache.get(id);
-                return member ? memberName(member) : 'Unknown';
-            };
-            const pickedValue = pickedIds.map(id => `<@${id}>`).join(' ');
-            const pickedNames = pickedIds.map(nameOf).join(', ');
-
-            const choices = [];
-
-            // Already picked someone? Offer to keep exactly what was picked.
-            if (pickedIds.length && !query) {
-                choices.push({ name: `✅ ${pickedNames}`.slice(0, 100), value: pickedValue });
-            }
-
-            if (pickedIds.length < MAX_DESIGNERS) {
-                const matches = designers
-                    .filter(member => !pickedIds.includes(member.id))
-                    .filter(member => !query
-                        || memberName(member).toLowerCase().includes(query)
-                        || member.user.username.toLowerCase().includes(query))
-                    .sort((a, b) => memberName(a).localeCompare(memberName(b)))
-                    .slice(0, 25 - choices.length);
-
-                for (const member of matches) {
-                    const label = pickedIds.length
-                        ? `${pickedNames} + ${memberName(member)}`
-                        : memberName(member);
-                    choices.push({
-                        name: label.slice(0, 100),
-                        value: `${pickedValue ? `${pickedValue} ` : ''}<@${member.id}>`,
-                    });
-                }
-            }
-
-            return interaction.respond(choices);
-        }
-
-        return interaction.respond([]);
-    },
 
     async execute(interaction) {
         await interaction.deferReply({
@@ -157,50 +76,27 @@ export default {
                 });
             }
 
-            const rating = interaction.options.getInteger('rating');
-            const designerInput = interaction.options.getString('designer');
-            const review = interaction.options.getString('review');
+            // The designer must be a member of this server who has the designer role.
+            const designerUser = interaction.options.getUser('designer', true);
+            let designerMember = interaction.options.getMember('designer');
 
-            if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-                return interaction.editReply({
-                    content: 'Please choose a rating from 1 to 5 stars.',
-                });
+            if (!designerMember) {
+                designerMember = await interaction.guild.members
+                    .fetch(designerUser.id)
+                    .catch(() => null);
             }
 
-            // The designer must be pinged, and everyone pinged must have the designer role.
-            const designerIds = extractMentionIds(designerInput);
-
-            if (designerIds.length === 0) {
+            if (!memberHasRole(designerMember, DESIGNER_ROLE_ID)) {
                 return interaction.editReply({
-                    content: `You need to ping the designer who handled your order (someone with the <@&${DESIGNER_ROLE_ID}> role). Pick them from the list or type @ and their name.`,
-                    allowedMentions: { parse: [] },
+                    content: `Please ping a designer. The person you choose must have the <@&${DESIGNER_ROLE_ID}> role.`,
                 });
             }
-
-            if (designerIds.length > MAX_DESIGNERS) {
-                return interaction.editReply({
-                    content: `You can name up to ${MAX_DESIGNERS} designers.`,
-                });
-            }
-
-            const designerMembers = await Promise.all(
-                designerIds.map(id => interaction.guild.members.fetch(id).catch(() => null)),
-            );
-            const notDesigners = designerIds.filter(
-                (id, index) => !designerMembers[index]?.roles.cache.has(DESIGNER_ROLE_ID),
-            );
-
-            if (notDesigners.length > 0) {
-                return interaction.editReply({
-                    content: `${notDesigners.map(id => `<@${id}>`).join(', ')} ${notDesigners.length === 1 ? "doesn't" : "don't"} have the <@&${DESIGNER_ROLE_ID}> role. Please ping the designer who handled your order.`,
-                    allowedMentions: { parse: [] },
-                });
-            }
-
-            // Only the pings are saved (extra typed text is dropped).
-            const designer = designerIds.map(id => `<@${id}>`).join(' ');
 
             await ensureReviewTables(pool);
+
+            const rating = interaction.options.getInteger('rating', true);
+            const designer = `<@${designerUser.id}>`;
+            const review = interaction.options.getString('review', true);
 
             const result = await pool.query(
                 `INSERT INTO meraki_reviews

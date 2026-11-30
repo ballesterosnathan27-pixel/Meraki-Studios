@@ -7,8 +7,9 @@ import {
     parseDuration, 
     validatePrize, 
     validateWinnerCount,
-    createGiveawayEmbed, 
-    createGiveawayButtons 
+    buildGiveawayMessage,
+    getGiveawayFiles,
+    GIVEAWAY_BANNER_PREFIX
 } from '../../services/giveawayService.js';
 import { logEvent, EVENT_TYPES } from '../../services/loggingService.js';
 import { InteractionHelper } from '../../utils/interactionHelper.js';
@@ -51,6 +52,12 @@ export default {
                 .addChannelTypes(ChannelType.GuildText)
                 .setRequired(false),
         )
+        .addAttachmentOption((option) =>
+            option
+                .setName("banner")
+                .setDescription("Custom banner image for this giveaway (optional).")
+                .setRequired(false),
+        )
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 
     async execute(interaction) {
@@ -82,6 +89,30 @@ export default {
         const prize = interaction.options.getString("prize");
         const targetChannel = interaction.options.getChannel("channel") || interaction.channel;
 
+        // Custom banner: download the image so it never expires, and re-upload it with the message.
+        const bannerOption = interaction.options.getAttachment("banner");
+        let bannerBuffer = null;
+        let bannerName = null;
+        if (bannerOption) {
+            const type = (bannerOption.contentType || '').split(';')[0];
+            const extMap = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+            if (!extMap[type]) {
+                throw new TitanBotError('Banner is not an image', ErrorTypes.VALIDATION,
+                    'The banner must be a PNG, JPG, WEBP or GIF image.', { type });
+            }
+            if (bannerOption.size > 8 * 1024 * 1024) {
+                throw new TitanBotError('Banner too large', ErrorTypes.VALIDATION,
+                    'The banner must be smaller than 8 MB.', { size: bannerOption.size });
+            }
+            const res = await fetch(bannerOption.url);
+            if (!res.ok) {
+                throw new TitanBotError('Banner download failed', ErrorTypes.VALIDATION,
+                    'I could not download that banner image. Please try again.', { status: res.status });
+            }
+            bannerBuffer = Buffer.from(await res.arrayBuffer());
+            bannerName = `${GIVEAWAY_BANNER_PREFIX}.${extMap[type]}`;
+        }
+
         const durationMs = parseDuration(durationString);
         validateWinnerCount(winnerCount);
         const prizeName = validatePrize(prize);
@@ -103,6 +134,9 @@ export default {
             guildId: interaction.guildId,
             prize: prizeName,
             hostId: interaction.user.id,
+            hostName: interaction.member?.displayName || interaction.user.globalName || interaction.user.username,
+            hostAvatar: interaction.user.displayAvatarURL({ extension: 'png', size: 256 }),
+            bannerFile: bannerName,
             endTime: endTime,
             endsAt: endTime,
             winnerCount: winnerCount,
@@ -112,13 +146,9 @@ export default {
             createdAt: new Date().toISOString()
         };
 
-        const embed = createGiveawayEmbed(initialGiveawayData, "active");
-        const row = createGiveawayButtons(false);
-
         const giveawayMessage = await targetChannel.send({
-            content: "🎉 **NEW GIVEAWAY** 🎉",
-            embeds: [embed],
-            components: [row],
+            ...buildGiveawayMessage(initialGiveawayData, "active"),
+            files: getGiveawayFiles({ bannerBuffer, bannerName }),
         });
 
         initialGiveawayData.messageId = giveawayMessage.id;
