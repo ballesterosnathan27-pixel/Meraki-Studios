@@ -8,6 +8,7 @@ import { InteractionHelper } from '../utils/interactionHelper.js';
 import { checkRateLimit } from '../utils/rateLimiter.js';
 import { replyUserError, ErrorTypes, handleInteractionError, createError } from '../utils/errorHandler.js';
 import { getTicketPermissionContext } from '../utils/ticket/ticketPermissions.js';
+import { getPanelConfig } from '../services/ticketPanel.js';
 
 function escapeHtml(text) {
   if (!text) return '';
@@ -125,6 +126,27 @@ const createTicketHandler = {
         return await replyUserError(interaction, { type: ErrorTypes.UNKNOWN, message: `You have reached the maximum number of open tickets (${maxTicketsPerUser}).\n\nPlease close your existing tickets before creating a new one.\n\n**Current Tickets:** ${currentTicketCount}/${maxTicketsPerUser}` });
       }
       
+      const panelConfig = await getPanelConfig(interaction.guildId);
+      if (!panelConfig.askReason) {
+        const deferred = await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
+        if (!deferred) return;
+
+        try {
+          const { channel } = await createTicket(
+            interaction.guild,
+            interaction.member,
+            config.ticketCategoryId || null,
+            'Order ticket opened from the panel',
+          );
+          await interaction.editReply({
+            embeds: [successEmbed('Ticket Created', `Your ticket has been created in ${channel}!`)],
+          });
+        } catch (error) {
+          await handleInteractionError(interaction, error, { type: 'button', handler: 'ticket', customId: interaction.customId });
+        }
+        return;
+      }
+
       const modal = new ModalBuilder()
         .setCustomId('create_ticket_modal')
         .setTitle('Create a Ticket');

@@ -28,6 +28,7 @@ import {
     messageHasButtonCustomId,
     formatPanelStatusField,
 } from '../../../utils/panelStatus.js';
+import { publishPanel } from '../../../services/ticketPanel.js';
 import { startDashboardSession } from '../../../utils/dashboardSession.js';
 
 function buildButtonRow(guildConfig, guildId, disabled = false, panelStatus = null) {
@@ -106,12 +107,8 @@ async function repostTicketPanel(client, guild, guildConfig, guildId) {
         );
     }
 
-    const sentPanel = await channel.send({
-        embeds: [buildPanelEmbed(guildConfig)],
-        components: [buildPanelButtonRow(guildConfig)],
-    });
-
-    await persistPanelMessageId(client, guildId, guildConfig, sentPanel.id);
+    const sentPanel = await publishPanel(client, guild, channel);
+    guildConfig.ticketPanelMessageId = sentPanel.id;
     return sentPanel;
 }
 
@@ -244,10 +241,7 @@ async function updateLivePanel(client, guild, config, guildId) {
         }
         if (!panelStatus.exists || !panelStatus.message) return false;
 
-        await panelStatus.message.edit({
-            embeds: [buildPanelEmbed(config)],
-            components: [buildPanelButtonRow(config)],
-        });
+        await publishPanel(client, guild, panelStatus.message.channel);
         return true;
     } catch (error) {
         logger.warn('Failed to update live ticket panel:', error.message);
