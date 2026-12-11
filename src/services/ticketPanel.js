@@ -1,292 +1,160 @@
-// ticketPanel.js — the customizable "Order Here" ticket panel (Components V2).
-// Everything on the panel is stored per server and edited with /ticketpanel commands.
+// ticketPanel.js — the "Order Here" panel and the Terms of Service message.
+// Edit the CONTENT section below to change any text, link or button.
+import { existsSync, readFileSync } from 'node:fs';
 import {
     ActionRowBuilder,
     AttachmentBuilder,
     ButtonBuilder,
     ButtonStyle,
     ContainerBuilder,
-    EmbedBuilder,
     MediaGalleryBuilder,
     MediaGalleryItemBuilder,
     MessageFlags,
     SeparatorBuilder,
     SeparatorSpacingSize,
-    StringSelectMenuBuilder,
-    StringSelectMenuOptionBuilder,
     TextDisplayBuilder,
 } from 'discord.js';
-import { getFromDb, setInDb } from '../utils/database/wrapper.js';
-import { getGuildConfig, setGuildConfig } from './config/guildConfig.js';
-import { getTicketPanelStatus } from '../utils/panelStatus.js';
-import { logger } from '../utils/logger.js';
 
-// Custom IDs. ORDER_BUTTON_ID must stay "create_ticket" so the existing ticket system keeps working.
-export const ORDER_BUTTON_ID = 'create_ticket';
-export const TOS_BUTTON_ID = 'ticket_panel_tos';
-export const DESIGNS_SELECT_ID = 'ticket_panel_designs';
+export const TOS_BUTTON_ID = 'ticket_tos';
+const ORDER_BUTTON_ID = 'create_ticket'; // keep this: it opens a ticket through the existing system
 
-export const MAX_DESIGNS = 25;
+// ============================== CONTENT ==============================
+const COLOR = 0xFEDE00; // yellow side bar
 
-export const PANEL_DEFAULTS = {
-    accent: 0xFEDE00,
-    title: 'Order Here',
-    titleEmoji: '<:cart2:1576810038201286656>',
+// Banners. If a file with the given name exists in /assets/ticket it is used (permanent),
+// otherwise the link is used. Discord links expire after a day or so, so saving the
+// images into /assets/ticket is recommended.
+const BANNERS = {
+    order: {
+        file: 'order-banner.png',
+        url: 'https://media.discordapp.net/attachments/1571886706167119953/1574419755413012500/meraki_studios_order_here_banner.png?ex=6b176068&is=6b160ee8&hm=f7da86b6c7ec19316c59346f584495ec9d7a9c456cdde1ac82432695c042c0a5&format=webp&quality=lossless&width=1024&height=326',
+    },
+    terms: {
+        file: 'terms-banner.png',
+        url: 'https://cdn.discordapp.com/attachments/1571886706167119953/1572153495073726464/meraki_studios_terms_of_service_banner.png?ex=6b17b38a&is=6b16620a&hm=98db6b5b9d7176af4e1fb8537cb9eb71ed6d72a4f3c619158e897661df7006d0',
+    },
+    footer: {
+        file: 'footer.gif',
+        url: 'https://media.discordapp.net/attachments/1571886706167119953/1572111175313920061/meraki_banner_black_2500x100.gif?ex=6b178c20&is=6b163aa0&hm=8bfd9a76270aebf351efbbc42561e7f143cddc189626979099a9802fadd65c61',
+    },
+};
+
+const CART = { id: '1576810038201286656', name: 'cart2' };
+
+const PANEL_TEXT = {
+    title: '### <:cart2:1576810038201286656> Order Here',
     description: 'Welcome! We offer a variety of services to help bring your ideas to life.',
-    servicesHeader: 'What We Offer :',
+    offerHeader: '**What We Offer :**',
     columns: [
         ['Logo Design', 'Banner Design', 'Uniform Design', 'Vehicle Liveries'],
         ['Photography', 'Videography', 'Video Editing'],
         ['Discord Server Setup', 'Custom Discord Bot'],
     ],
-    layout: 'columns', // 'columns' (3 side-by-side) or 'list' (one bullet list)
-    orderLabel: 'Order here',
-    orderEmoji: '<:cart2:1576810038201286656>',
-    tosLabel: 'Terms of Service',
-    tosEmoji: '📄',
-    tosTitle: 'Terms of Service',
-    tosText: 'By opening an order you agree to our terms.\n\nUse `/ticketpanel terms` to write your own Terms of Service.',
-    selectPlaceholder: 'Premade Designs',
-    designs: [], // { id, label, description, emoji, channelId }
-    askReason: false, // true = show a "why are you opening this ticket" form before creating it
-    topBanner: null, // { url } or { name, contentType, data(base64) }
-    bottomBanner: null,
 };
 
-// ---------- storage ----------
-const configKey = (guildId) => `temp:ticket_panel:${guildId}`;
+const LINE = '─'.repeat(40);
+const TERMS = [
+    ['1. Refund Policy', 'All payments are final and non-refundable. Meraki Studios does not provide refunds under any circumstances.'],
+    ['2. Promotional Use', 'By placing an order at Meraki Studios, you agree to allow us to use the assets we create for promotional purposes, including displaying them in our portfolio and other promotional materials.'],
+    ['3. Payment Terms', 'Payment must be made once two items have been completed. For orders consisting of two or fewer designs, payment must be made upon completion of all items.'],
+    ['4. Price Changes', 'Meraki Studios reserves the right to change its prices at any time.'],
+    ['5. Order Issues and Concerns', 'Any issues or concerns regarding your order must be reported before the order is closed. Failure to do so may affect our ability to resolve the issue or provide further assistance.'],
+    ['6. Designer Requests', 'You may request a change of designer at any point during your order if you believe the assigned designer has not met the expected level of quality. Requests may be directed to the Owner or a Senior Designer.'],
+    ['7. Order Acceptance', 'Server boosting does not guarantee the acceptance of an order. All orders are subject to review and approval by Meraki Studios.'],
+    ['8. Order Cancellation and Denial', 'Meraki Studios reserves the right to deny or close any order at any time. Submitting an order does not guarantee its acceptance or completion.'],
+];
+// =====================================================================
 
-export async function getPanelConfig(guildId) {
-    const saved = (await getFromDb(configKey(guildId), null)) || {};
-    return { ...PANEL_DEFAULTS, ...saved };
-}
+const ASSET_DIR = new URL('../../assets/ticket/', import.meta.url);
 
-export async function savePanelConfig(guildId, config) {
-    return setInDb(configKey(guildId), config);
-}
-
-export async function updatePanelConfig(guildId, changes) {
-    const current = await getPanelConfig(guildId);
-    const next = { ...current, ...changes };
-    await savePanelConfig(guildId, next);
-    return next;
-}
-
-// ---------- helpers ----------
-export function parseEmoji(text) {
-    if (!text) return null;
-    const trimmed = String(text).trim();
-    const custom = trimmed.match(/^<(a?):([\w]+):(\d+)>$/);
-    if (custom) return { animated: custom[1] === 'a', name: custom[2], id: custom[3] };
-    return { name: trimmed };
-}
-
-const MAX_BANNER_BYTES = 4 * 1024 * 1024;
-
-/** Downloads an uploaded image and keeps it in the database so it never expires. */
-export async function bannerFromAttachment(attachment) {
-    if (!attachment.contentType?.startsWith('image/')) {
-        throw new Error('That file is not an image.');
-    }
-    if (attachment.size > MAX_BANNER_BYTES) {
-        throw new Error('That image is bigger than 4 MB. Please upload a smaller one.');
-    }
-    const response = await fetch(attachment.url);
-    if (!response.ok) throw new Error('Could not download that image.');
-    const buffer = Buffer.from(await response.arrayBuffer());
-    const ext = (attachment.contentType.split('/')[1] || 'png').replace('jpeg', 'jpg').split('+')[0];
-    return { name: `banner.${ext}`, contentType: attachment.contentType, data: buffer.toString('base64') };
-}
-
-export function bannerFromUrl(url) {
-    if (!/^https?:\/\//i.test(url)) throw new Error('The link must start with http:// or https://');
-    return { url };
-}
-
-function resolveBanner(banner, prefix) {
-    if (!banner) return null;
-    if (banner.url) return { url: banner.url, file: null };
-    if (banner.data) {
-        const name = `${prefix}-${banner.name || 'banner.png'}`;
+/** Returns { url, file } — a local file attachment when available, otherwise the link. */
+function loadBanner(banner) {
+    const path = new URL(banner.file, ASSET_DIR);
+    if (existsSync(path)) {
         return {
-            url: `attachment://${name}`,
-            file: new AttachmentBuilder(Buffer.from(banner.data, 'base64'), { name }),
+            url: `attachment://${banner.file}`,
+            file: new AttachmentBuilder(readFileSync(path), { name: banner.file }),
         };
     }
-    return null;
+    return { url: banner.url, file: null };
 }
 
-function buildServicesText(config) {
-    const columns = config.columns.map((col) => (Array.isArray(col) ? col : []));
-    const header = config.servicesHeader ? `**${config.servicesHeader}**\n` : '';
+const gallery = (url) =>
+    new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(url));
+const divider = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
 
-    if (config.layout === 'list') {
-        const items = columns.flat().map((item) => `- ${item}`);
-        return items.length ? `${header}${items.join('\n')}` : '';
-    }
-
-    const rows = Math.max(0, ...columns.map((c) => c.length));
-    if (!rows) return '';
-    const widths = columns.map((c) => Math.max(0, ...c.map((item) => item.length + 2)));
+/** Three side-by-side columns (a code block is the only way to line text up in Discord). */
+function buildColumns(columns) {
+    const rows = Math.max(...columns.map((c) => c.length));
+    const widths = columns.map((c) => Math.max(...c.map((item) => item.length + 2)) + 2);
     const lines = [];
     for (let r = 0; r < rows; r++) {
-        const line = columns
-            .map((c, i) => (c[r] ? `• ${c[r]}` : '').padEnd(widths[i] + 2, ' '))
-            .join('')
-            .trimEnd();
-        lines.push(line);
+        lines.push(
+            columns
+                .map((c, i) => (c[r] ? `• ${c[r]}` : '').padEnd(widths[i], ' '))
+                .join('')
+                .trimEnd(),
+        );
     }
-    return `${header}\`\`\`\n${lines.join('\n')}\n\`\`\``;
+    return `\`\`\`\n${lines.join('\n')}\n\`\`\``;
 }
 
-// ---------- the panel ----------
-export function buildPanelPayload(config) {
-    const container = new ContainerBuilder().setAccentColor(config.accent);
-    const files = [];
+/** The public panel. */
+export function buildPanelPayload() {
+    const order = loadBanner(BANNERS.order);
+    const footer = loadBanner(BANNERS.footer);
 
-    const top = resolveBanner(config.topBanner, 'top');
-    if (top) {
-        container.addMediaGalleryComponents(
-            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(top.url)),
-        );
-        container.addSeparatorComponents(
-            new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small),
-        );
-        if (top.file) files.push(top.file);
-    }
+    const text = [PANEL_TEXT.title, PANEL_TEXT.description, PANEL_TEXT.offerHeader].join('\n');
 
-    const heading = `## ${config.titleEmoji ? `${config.titleEmoji} ` : ''}${config.title}`;
-    const text = [heading, config.description, buildServicesText(config)].filter(Boolean).join('\n\n');
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
-
-    // divider before the buttons
-    container.addSeparatorComponents(
-        new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small),
+    const buttons = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId(ORDER_BUTTON_ID)
+            .setLabel('Order Here')
+            .setEmoji(CART)
+            .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+            .setCustomId(TOS_BUTTON_ID)
+            .setLabel('Terms of Service')
+            .setEmoji({ name: '📄' })
+            .setStyle(ButtonStyle.Secondary),
     );
 
-    const orderButton = new ButtonBuilder()
-        .setCustomId(ORDER_BUTTON_ID)
-        .setLabel(config.orderLabel)
-        .setStyle(ButtonStyle.Success);
-    const orderEmoji = parseEmoji(config.orderEmoji);
-    if (orderEmoji) orderButton.setEmoji(orderEmoji);
-
-    const tosButton = new ButtonBuilder()
-        .setCustomId(TOS_BUTTON_ID)
-        .setLabel(config.tosLabel)
-        .setStyle(ButtonStyle.Secondary);
-    const tosEmoji = parseEmoji(config.tosEmoji);
-    if (tosEmoji) tosButton.setEmoji(tosEmoji);
-
-    container.addActionRowComponents(new ActionRowBuilder().addComponents(orderButton, tosButton));
-
-    if (config.designs.length) {
-        const select = new StringSelectMenuBuilder()
-            .setCustomId(DESIGNS_SELECT_ID)
-            .setPlaceholder(config.selectPlaceholder)
-            .addOptions(
-                config.designs.slice(0, MAX_DESIGNS).map((design) => {
-                    const option = new StringSelectMenuOptionBuilder().setLabel(design.label).setValue(design.id);
-                    if (design.description) option.setDescription(design.description);
-                    const emoji = parseEmoji(design.emoji);
-                    if (emoji) option.setEmoji(emoji);
-                    return option;
-                }),
-            );
-        container.addActionRowComponents(new ActionRowBuilder().addComponents(select));
-    }
-
-    const bottom = resolveBanner(config.bottomBanner, 'bottom');
-    if (bottom) {
-        container.addMediaGalleryComponents(
-            new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(bottom.url)),
-        );
-        if (bottom.file) files.push(bottom.file);
-    }
-
-    return { components: [container], files, flags: MessageFlags.IsComponentsV2 };
-}
-
-/**
- * Posts the panel in `channel`, or edits the existing one in place.
- * Remembers the panel in the guild config so the ticket dashboard can find it.
- */
-export async function publishPanel(client, guild, channel) {
-    const panelConfig = await getPanelConfig(guild.id);
-    const guildConfig = await getGuildConfig(client, guild.id);
-    const payload = buildPanelPayload(panelConfig);
-
-    const status = guildConfig.ticketPanelChannelId
-        ? await getTicketPanelStatus(client, guild, guildConfig).catch(() => null)
-        : null;
-    const existing = status?.exists ? status.message : null;
-
-    let message;
-    const canEdit =
-        existing &&
-        existing.channelId === channel.id &&
-        existing.flags?.has(MessageFlags.IsComponentsV2);
-
-    if (canEdit) {
-        message = await existing.edit({ ...payload, attachments: [] });
-    } else {
-        message = await channel.send(payload);
-        if (existing) await existing.delete().catch(() => {});
-    }
-
-    guildConfig.ticketPanelChannelId = channel.id;
-    guildConfig.ticketPanelMessageId = message.id;
-    await setGuildConfig(client, guild.id, guildConfig);
-    return message;
-}
-
-/** Re-draws the live panel after a setting changed. Returns false if there is no panel yet. */
-export async function refreshPanel(client, guild) {
-    try {
-        const guildConfig = await getGuildConfig(client, guild.id);
-        if (!guildConfig.ticketPanelChannelId) return false;
-        const channel = await guild.channels.fetch(guildConfig.ticketPanelChannelId).catch(() => null);
-        if (!channel) return false;
-        await publishPanel(client, guild, channel);
-        return true;
-    } catch (error) {
-        logger.warn('Could not refresh the ticket panel', { guildId: guild.id, error: error.message });
-        return false;
-    }
-}
-
-// ---------- what members see when they click ----------
-export async function handleTosButton(interaction) {
-    const config = await getPanelConfig(interaction.guildId);
-    const embed = new EmbedBuilder()
-        .setTitle(config.tosTitle || 'Terms of Service')
-        .setDescription(config.tosText)
-        .setColor(config.accent);
-    await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-}
-
-export async function handleDesignsSelect(interaction) {
-    const config = await getPanelConfig(interaction.guildId);
-    const design = config.designs.find((d) => d.id === interaction.values[0]);
-
-    if (!design) {
-        return interaction.reply({
-            content: 'That option is no longer available.',
-            flags: MessageFlags.Ephemeral,
-        });
-    }
-
-    const link = `https://discord.com/channels/${interaction.guildId}/${design.channelId}`;
-    const embed = new EmbedBuilder()
-        .setTitle(design.label)
-        .setDescription(
-            `${design.description ? `${design.description}\n\n` : ''}Head over to <#${design.channelId}> to browse.`,
+    const container = new ContainerBuilder()
+        .setAccentColor(COLOR)
+        .addMediaGalleryComponents(gallery(order.url))
+        .addSeparatorComponents(divider())
+        .addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(text),
+            new TextDisplayBuilder().setContent(buildColumns(PANEL_TEXT.columns)),
         )
-        .setColor(config.accent);
+        .addSeparatorComponents(divider())
+        .addActionRowComponents(buttons)
+        .addMediaGalleryComponents(gallery(footer.url));
 
-    const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setLabel('Open channel').setStyle(ButtonStyle.Link).setURL(link),
-    );
+    return {
+        components: [container],
+        files: [order.file, footer.file].filter(Boolean),
+        flags: MessageFlags.IsComponentsV2,
+    };
+}
 
-    await interaction.reply({ embeds: [embed], components: [row], flags: MessageFlags.Ephemeral });
+/** The Terms of Service message, shown only to the person who clicked. */
+export function buildTosPayload() {
+    const terms = loadBanner(BANNERS.terms);
+    const footer = loadBanner(BANNERS.footer);
+
+    const body = TERMS.map(([heading, text]) => `**${heading}**\n- ${text}\n${LINE}`).join('\n');
+
+    const container = new ContainerBuilder()
+        .setAccentColor(COLOR)
+        .addMediaGalleryComponents(gallery(terms.url))
+        .addSeparatorComponents(divider())
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Terms of Service**\n\n${body}`))
+        .addMediaGalleryComponents(gallery(footer.url));
+
+    return {
+        components: [container],
+        files: [terms.file, footer.file].filter(Boolean),
+        flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+    };
 }
