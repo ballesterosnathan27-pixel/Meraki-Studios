@@ -83,37 +83,20 @@ const gallery = (url) =>
     new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(url));
 const divider = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
 
-// Approximate glyph widths (1000 = one em) of Discord's text font, used to line the columns up
-// with plain text (no code block). Letters not listed fall back to a typical width.
-const GLYPH = {
-    ' ': 260, '•': 376, '-': 322, '&': 713, '(': 272, ')': 272, '.': 238, ',': 215, "'": 192,
-    A: 601, B: 627, C: 621, D: 706, E: 552, F: 502, G: 723, H: 719, I: 252, J: 247, K: 581, L: 513, M: 863,
-    N: 721, O: 764, P: 585, Q: 764, R: 594, S: 545, T: 524, U: 719, V: 577, W: 892, X: 538, Y: 528, Z: 576,
-    a: 530, b: 595, c: 475, d: 595, e: 549, f: 300, g: 520, h: 590, i: 226, j: 226, k: 484, l: 226, m: 883,
-    n: 590, o: 586, p: 595, q: 595, r: 389, s: 466, t: 334, u: 590, v: 459, w: 723, x: 498, y: 459, z: 461,
-};
-const textWidth = (text) => [...text].reduce((sum, ch) => sum + (GLYPH[ch] ?? 560), 0);
-const NBSP = '\u00A0'; // a space that Discord never collapses
-const COLUMN_GAP = 3; // spaces between columns
-
-/** Three columns as normal text: each cell is padded with spaces to the width of its column. */
+/** Three side-by-side columns (a code block is the only way to line text up in Discord). */
 function buildColumns(columns) {
-    const cells = columns.map((col) => col.map((item) => `•${NBSP}${item}`));
-    const colWidths = cells.map((col) => Math.max(0, ...col.map(textWidth)));
-    const space = GLYPH[' '];
-    const rows = Math.max(...cells.map((c) => c.length));
+    const rows = Math.max(...columns.map((c) => c.length));
+    const widths = columns.map((c) => Math.max(...c.map((item) => item.length + 2)) + 2);
     const lines = [];
     for (let r = 0; r < rows; r++) {
-        let line = '';
-        cells.forEach((col, i) => {
-            const cell = col[r] ?? '';
-            const target = colWidths[i] + COLUMN_GAP * space;
-            const pad = Math.max(1, Math.round((target - textWidth(cell)) / space));
-            line += cell + NBSP.repeat(pad);
-        });
-        lines.push(line.replace(new RegExp(`${NBSP}+$`), ''));
+        lines.push(
+            columns
+                .map((c, i) => (c[r] ? `• ${c[r]}` : '').padEnd(widths[i], ' '))
+                .join('')
+                .trimEnd(),
+        );
     }
-    return lines.join('\n');
+    return `\`\`\`\n${lines.join('\n')}\n\`\`\``;
 }
 
 /** The public panel. */
@@ -121,14 +104,7 @@ export function buildPanelPayload() {
     const order = loadBanner(BANNERS.order);
     const footer = loadBanner(BANNERS.footer);
 
-    // Blank line before "What We Offer :", then the three columns as plain text.
-    const text = [
-        PANEL_TEXT.title,
-        PANEL_TEXT.description,
-        '',
-        PANEL_TEXT.offerHeader,
-        buildColumns(PANEL_TEXT.columns),
-    ].join('\n');
+    const text = [PANEL_TEXT.title, PANEL_TEXT.description, PANEL_TEXT.offerHeader].join('\n');
 
     const buttons = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
@@ -147,7 +123,10 @@ export function buildPanelPayload() {
         .setAccentColor(COLOR)
         .addMediaGalleryComponents(gallery(order.url))
         .addSeparatorComponents(divider())
-        .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
+        .addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(text),
+            new TextDisplayBuilder().setContent(buildColumns(PANEL_TEXT.columns)),
+        )
         .addSeparatorComponents(divider())
         .addActionRowComponents(buttons)
         .addMediaGalleryComponents(gallery(footer.url));
