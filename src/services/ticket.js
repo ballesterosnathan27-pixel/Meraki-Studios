@@ -7,6 +7,7 @@ import {
   ButtonStyle,
   PermissionFlagsBits,
   AttachmentBuilder,
+  MessageFlags,
 } from 'discord.js';
 import { buildStandardLogEmbed, formatLogLine } from '../utils/logging/logEmbeds.js';
 import { getGuildConfig } from './config/guildConfig.js';
@@ -50,25 +51,42 @@ function rethrowTicketError(error, operation, userMessage, context = {}) {
 
 
 
-function buildTicketControlRow({ claimedBy = null } = {}) {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId('ticket_claim')
-      .setLabel(claimedBy ? 'Claimed' : 'Claim')
-      .setStyle(claimedBy ? ButtonStyle.Secondary : ButtonStyle.Primary)
-      .setEmoji('🙋')
-      .setDisabled(!!claimedBy),
-    new ButtonBuilder()
-      .setCustomId('ticket_pin')
-      .setLabel('Pin')
-      .setStyle(ButtonStyle.Secondary)
-      .setEmoji('📌'),
-    new ButtonBuilder()
-      .setCustomId('ticket_close')
-      .setLabel('Close')
-      .setStyle(ButtonStyle.Danger)
-      .setEmoji('🔒'),
+/** Finds the ticket's main message (the order welcome panel). */
+async function findTicketPanel(channel, ticketData) {
+  if (ticketData.panelMessageId) {
+    const byId = await channel.messages.fetch(ticketData.panelMessageId).catch(() => null);
+    if (byId) return byId;
+  }
+  const messages = await channel.messages.fetch();
+  return (
+    messages.find(
+      (m) => m.author.id === channel.client.user.id && m.flags.has(MessageFlags.IsComponentsV2),
+    ) || null
   );
+}
+
+/** Re-draws the ticket's main message so Claimed By and the buttons match the ticket's state. */
+async function syncTicketPanel(channel, ticketData, { closed = false } = {}) {
+  try {
+    const panel = await findTicketPanel(channel, ticketData);
+    if (!panel) return;
+    const user =
+      (await channel.guild.members.fetch(ticketData.userId).catch(() => null)) ||
+      (await channel.client.users.fetch(ticketData.userId).catch(() => null));
+    if (!user) return;
+    await panel.edit({
+      ...buildOrderWelcomePayload({
+        user,
+        reason: ticketData.reason,
+        claimedBy: ticketData.claimedBy,
+        createdAt: ticketData.createdAt,
+        closed,
+      }),
+      attachments: [],
+    });
+  } catch (error) {
+    logger.warn('Could not update the ticket message', { error: error.message, channelId: channel.id });
+  }
 }
 
 export const getUserTicketCount = wrapServiceBoundary(async function getUserTicketCount(guildId, userId) {
@@ -171,53 +189,18 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
     
     await saveTicketData(guild.id, channel.id, ticketData);
     
-    const priorityInfo = PRIORITY_MAP[priority] || PRIORITY_MAP.none;
-    
-    const embed = createEmbed({
-      title: `Ticket #${ticketNumber}`,
-      description: `${member.toString()}, thanks for creating a ticket!\n\n**Reason:** ${reason}\n**Priority:** ${priorityInfo.emoji} ${priorityInfo.label}`,
-      color: priorityInfo.color,
-      fields: [
-        { name: 'Status', value: '🟢 Open', inline: true },
-        { name: 'Claimed By', value: 'Not claimed', inline: true },
-        { name: 'Created', value: `<t:${Math.floor(Date.now() / 1000)}:R>`, inline: true },
-      ],
-    });
-    
-    const row = buildTicketControlRow();
-    
-    if (ticketConfig.enablePriority) {
-      row.addComponents(
-        new ButtonBuilder()
-          .setCustomId('ticket_priority:low')
-          .setLabel('Low')
-          .setStyle(ButtonStyle.Secondary)
-          .setEmoji('🔵'),
-        new ButtonBuilder()
-          .setCustomId('ticket_priority:high')
-          .setLabel('High')
-          .setStyle(ButtonStyle.Danger)
-          .setEmoji('🔴')
-      );
-    }
-    
-    const staffMention = config.ticketStaffRoleId ? ` <@&${config.ticketStaffRoleId}>` : '';
-    const messageContent = `${member.toString()}${staffMention}`;
-    
-    // Order welcome message (banner, thank-you, reminders). A failure here must not stop the ticket.
-    try {
-      await channel.send(buildOrderWelcomePayload(member));
-    } catch (error) {
-      logger.warn('Could not send the order welcome message', { error: error.message, channelId: channel.id });
-    }
-
-    const ticketMessage = await channel.send({ 
-      content: messageContent,
-      embeds: [embed],
-      components: [row] 
-    });
-
-    await ticketMessage.pin().catch(() => {});
+    // The ticket's one message: welcome text, order details and the Claim / Close buttons.
+    const panelMessage = await channel.send(
+      buildOrderWelcomePayload({
+        user: member,
+        reason,
+        claimedBy: null,
+        createdAt: ticketData.createdAt,
+      }),
+    );
+    ticketData.panelMessageId = panelMessage.id;
+    await saveTicketData(guild.id, channel.id, ticketData);
+    await panelMessage.pin().catch(() => {});
     
     await logTicketEvent({
       client: guild.client,
@@ -352,32 +335,7 @@ export async function closeTicket(channel, closer, reason = 'No reason provided'
     }
     
     const messages = await channel.messages.fetch();
-    const ticketMessage = messages.find(m => 
-      m.embeds.length > 0 && 
-      m.embeds[0].title?.startsWith('Ticket #')
-    );
-    
-    if (ticketMessage) {
-      const embed = ticketMessage.embeds[0];
-      const statusField = embed.fields?.find(f => f.name === 'Status');
-      
-      if (statusField) {
-        statusField.value = '🔴 Closed';
-      }
-      
-      const updatedEmbed = createEmbed({
-        title: embed.title || 'Ticket',
-        description: embed.description || 'Ticket discussion',
-        color: '#e74c3c',
-        fields: embed.fields || [],
-        footer: embed.footer
-      });
-      
-      await ticketMessage.edit({ 
-        embeds: [updatedEmbed],
-components: []
-      });
-    }
+    await syncTicketPanel(channel, ticketData, { closed: true });
     
     const closeEmbed = createEmbed({
       title: 'Ticket Closed',
@@ -445,26 +403,7 @@ export async function claimTicket(channel, claimer) {
     await saveTicketData(channel.guild.id, channel.id, ticketData);
     
     const messages = await channel.messages.fetch();
-    const ticketMessage = messages.find(m => 
-      m.embeds.length > 0 && 
-      m.embeds[0].title?.startsWith('Ticket #')
-    );
-    
-    if (ticketMessage) {
-      const embed = ticketMessage.embeds[0];
-      const claimedField = embed.fields?.find(f => f.name === 'Claimed By');
-      
-      if (claimedField) {
-        claimedField.value = claimer.toString();
-      }
-      
-      const row = buildTicketControlRow({ claimedBy: claimer.id });
-      
-      await ticketMessage.edit({ 
-        embeds: [embed],
-        components: [row] 
-      });
-    }
+    await syncTicketPanel(channel, ticketData);
     
     const claimEmbed = createEmbed({
       title: 'Ticket Claimed',
@@ -571,26 +510,7 @@ export async function reopenTicket(channel, reopener) {
     }
     
     const messages = await channel.messages.fetch();
-    const ticketMessage = messages.find(m => 
-      m.embeds.length > 0 && 
-      m.embeds[0].title?.startsWith('Ticket #')
-    );
-    
-    if (ticketMessage) {
-      const embed = ticketMessage.embeds[0];
-      const statusField = embed.fields?.find(f => f.name === 'Status');
-      
-      if (statusField) {
-        statusField.value = '🟢 Open';
-      }
-      
-      const row = buildTicketControlRow({ claimedBy: ticketData.claimedBy });
-      
-      await ticketMessage.edit({ 
-        embeds: [embed],
-        components: [row] 
-      });
-    }
+    await syncTicketPanel(channel, ticketData);
     
     const reopenEmbed = createEmbed({
       title: 'Ticket Reopened',
@@ -893,26 +813,7 @@ export async function unclaimTicket(channel, unclaimer) {
     await saveTicketData(channel.guild.id, channel.id, ticketData);
     
     const messages = await channel.messages.fetch();
-    const ticketMessage = messages.find(m => 
-      m.embeds.length > 0 && 
-      m.embeds[0].title?.startsWith('Ticket #')
-    );
-    
-    if (ticketMessage) {
-      const embed = ticketMessage.embeds[0];
-      const claimedField = embed.fields?.find(f => f.name === 'Claimed By');
-      
-      if (claimedField) {
-        claimedField.value = 'Not claimed';
-      }
-      
-      const row = buildTicketControlRow();
-      
-      await ticketMessage.edit({ 
-        embeds: [embed],
-        components: [row] 
-      });
-    }
+    await syncTicketPanel(channel, ticketData);
     
     const claimMessage = messages.find(m => 
       m.embeds.length > 0 && 

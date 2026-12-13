@@ -186,22 +186,28 @@ export function buildTosPayload() {
     };
 }
 
-/** The welcome message posted inside a new order ticket. */
-export function buildOrderWelcomePayload(member) {
+// Set to true if the mentions in the welcome message (the member and the review role) should notify.
+const PING_ON_OPEN = false;
+
+/**
+ * The one message inside an order ticket: welcome text, order details, and the Claim / Close buttons.
+ * Rebuilt whenever the ticket is claimed, unclaimed, closed or reopened.
+ */
+export function buildOrderWelcomePayload({ user, reason, claimedBy = null, createdAt, closed = false }) {
     const order = loadBanner(BANNERS.order);
     const footer = loadBanner(BANNERS.footer);
+    const createdUnix = Math.floor(new Date(createdAt || Date.now()).getTime() / 1000);
+    const orderDetails = String(reason || 'No details provided').slice(0, 600);
 
     const header = new SectionBuilder()
         .addTextDisplayComponents(
             new TextDisplayBuilder().setContent(
                 '### <:cart2:1576810038201286656> Order Ticket Created\n' +
-                    `Thank you ${member.toString()} for choosing <:Meraki_White:1571891184648060979> **Meraki Studios**! ` +
+                    `Thank you ${user.toString()} for choosing <:Meraki_White:1571891184648060979> **Meraki Studios**! ` +
                     'Your order request has been received.',
             ),
         )
-        .setThumbnailAccessory(
-            new ThumbnailBuilder().setURL(member.displayAvatarURL({ extension: 'png', size: 256 })),
-        );
+        .setThumbnailAccessory(new ThumbnailBuilder().setURL(user.displayAvatarURL({ extension: 'png', size: 256 })));
 
     const body = [
         'Your order ticket is now open! Please tell us which product or service you wish to purchase ' +
@@ -215,6 +221,10 @@ export function buildOrderWelcomePayload(member) {
         '- Keep all order related discussions within this ticket.',
         '',
         'We appreciate your patience. Thank you!',
+        '',
+        `**Order Details:** ${orderDetails}`,
+        `**Claimed By:** ${claimedBy ? `<@${claimedBy}>` : 'Not claimed'}`,
+        `**Created:** <t:${createdUnix}:R>`,
     ].join('\n');
 
     const container = new ContainerBuilder()
@@ -222,14 +232,35 @@ export function buildOrderWelcomePayload(member) {
         .addMediaGalleryComponents(gallery(order.url))
         .addSeparatorComponents(divider())
         .addSectionComponents(header)
-        .addTextDisplayComponents(new TextDisplayBuilder().setContent(body))
-        .addMediaGalleryComponents(gallery(footer.url));
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent(body));
+
+    // Buttons sit under a divider. A closed ticket has none (the close message has Reopen / Delete).
+    if (!closed) {
+        container
+            .addSeparatorComponents(divider())
+            .addActionRowComponents(
+                new ActionRowBuilder().addComponents(
+                    new ButtonBuilder()
+                        .setCustomId('ticket_claim')
+                        .setLabel(claimedBy ? 'Claimed' : 'Claim')
+                        .setEmoji({ name: '🔓' })
+                        .setStyle(claimedBy ? ButtonStyle.Secondary : ButtonStyle.Success)
+                        .setDisabled(!!claimedBy),
+                    new ButtonBuilder()
+                        .setCustomId('ticket_close')
+                        .setLabel('Close')
+                        .setEmoji({ name: '🔒' })
+                        .setStyle(ButtonStyle.Danger),
+                ),
+            );
+    }
+
+    container.addMediaGalleryComponents(gallery(footer.url));
 
     return {
         components: [container],
         files: [order.file, footer.file].filter(Boolean),
         flags: MessageFlags.IsComponentsV2,
-        // The ticket message below already pings the member and staff, so don't ping twice.
-        allowedMentions: { parse: [] },
+        ...(PING_ON_OPEN ? {} : { allowedMentions: { parse: [] } }),
     };
 }
