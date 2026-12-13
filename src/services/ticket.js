@@ -19,7 +19,7 @@ import { createError, ErrorTypes } from '../utils/errorHandler.js';
 import { ensureTypedServiceError, wrapServiceBoundary } from '../utils/serviceErrorBoundary.js';
 import { PRIORITY_MAP } from '../utils/helpers.js';
 import { buildOrderWelcomePayload } from './ticketPanel.js';
-const TICKET_DELETE_DELAY_MS = 3000;
+const TICKET_DELETE_DELAY_MS = 60000;
 const TICKET_DELETE_DELAY_SECONDS = Math.floor(TICKET_DELETE_DELAY_MS / 1000);
 const TICKET_SERVICE = 'ticketService';
 
@@ -200,7 +200,6 @@ export async function createTicket(guild, member, categoryId, reason = 'No reaso
     );
     ticketData.panelMessageId = panelMessage.id;
     await saveTicketData(guild.id, channel.id, ticketData);
-    await panelMessage.pin().catch(() => {});
     
     await logTicketEvent({
       client: guild.client,
