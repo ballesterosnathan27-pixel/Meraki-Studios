@@ -11,8 +11,10 @@ import {
     MediaGalleryItemBuilder,
     MessageFlags,
     SeparatorBuilder,
+    SectionBuilder,
     SeparatorSpacingSize,
     TextDisplayBuilder,
+    ThumbnailBuilder,
 } from 'discord.js';
 
 export const TOS_BUTTON_ID = 'ticket_tos';
@@ -51,6 +53,9 @@ const PANEL_TEXT = {
         ['Discord Server Setup', 'Custom Discord Bot'],
     ],
 };
+
+// Role mentioned in the order ticket welcome message ("so that ... can review your order request").
+const ORDER_REVIEW_ROLE_ID = '1572961140332560424';
 
 const LINE = '─'.repeat(40);
 const TERMS = [
@@ -178,5 +183,53 @@ export function buildTosPayload() {
         components: [container],
         files: [terms.file, footer.file].filter(Boolean),
         flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+    };
+}
+
+/** The welcome message posted inside a new order ticket. */
+export function buildOrderWelcomePayload(member) {
+    const order = loadBanner(BANNERS.order);
+    const footer = loadBanner(BANNERS.footer);
+
+    const header = new SectionBuilder()
+        .addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(
+                '### <:cart2:1576810038201286656> Order Ticket Created\n' +
+                    `Thank you ${member.toString()} for choosing <:Meraki_White:1571891184648060979> **Meraki Studios**! ` +
+                    'Your order request has been received.',
+            ),
+        )
+        .setThumbnailAccessory(
+            new ThumbnailBuilder().setURL(member.displayAvatarURL({ extension: 'png', size: 256 })),
+        );
+
+    const body = [
+        'Your order ticket is now open! Please tell us which product or service you wish to purchase ' +
+            `and provide as much detail as possible so that <@&${ORDER_REVIEW_ROLE_ID}> can review your order request.`,
+        '',
+        'A few reminders',
+        '- Specify the product or service you want to purchase.',
+        '- Include any customization requests, specifications, or references relevant to your order.',
+        '- Please avoid sending repeated messages.',
+        '- Do not ping the designer repeatedly. Someone from our team will assist you when available.',
+        '- Keep all order related discussions within this ticket.',
+        '',
+        'We appreciate your patience. Thank you!',
+    ].join('\n');
+
+    const container = new ContainerBuilder()
+        .setAccentColor(COLOR)
+        .addMediaGalleryComponents(gallery(order.url))
+        .addSeparatorComponents(divider())
+        .addSectionComponents(header)
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent(body))
+        .addMediaGalleryComponents(gallery(footer.url));
+
+    return {
+        components: [container],
+        files: [order.file, footer.file].filter(Boolean),
+        flags: MessageFlags.IsComponentsV2,
+        // The ticket message below already pings the member and staff, so don't ping twice.
+        allowedMentions: { parse: [] },
     };
 }
