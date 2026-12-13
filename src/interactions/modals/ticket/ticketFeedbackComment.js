@@ -4,6 +4,7 @@ import { logger } from '../../../utils/logger.js';
 import { getColor } from '../../../config/bot.js';
 import { logTicketFeedback } from '../../../utils/ticket/ticketLogging.js';
 import { InteractionHelper } from '../../../utils/interactionHelper.js';
+import { publishTicketReview } from '../../../services/reviewService.js';
 
 function buildEmbed(title, description, color) {
     return new EmbedBuilder()
@@ -87,6 +88,28 @@ export default {
             await saveTicketData(guildId, channelId, ticketData);
         } catch (err) {
             logger.error('ticketFeedbackComment: failed to save feedback', { guildId, channelId, error: err.message });
+        }
+
+        // Add the written review to the review card. If the stars were not chosen yet, the card is
+        // posted when they are, and it will include this comment.
+        if (ticketData.feedback?.rating) {
+            try {
+                const review = await publishTicketReview({
+                    client: interaction.client,
+                    guildId,
+                    userId: interaction.user.id,
+                    ticketData,
+                    rating: ticketData.feedback.rating,
+                    comment,
+                    existing: { reviewId: ticketData.feedback.reviewId, messageId: ticketData.feedback.reviewMessageId },
+                });
+                if (review) {
+                    ticketData.feedback = { ...ticketData.feedback, reviewId: review.reviewId, reviewMessageId: review.messageId };
+                    await saveTicketData(guildId, channelId, ticketData);
+                }
+            } catch (err) {
+                logger.warn('ticketFeedbackComment: failed to update the review', { guildId, channelId, error: err.message });
+            }
         }
 
         try {

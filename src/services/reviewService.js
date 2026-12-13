@@ -17,9 +17,13 @@ import {
     TextDisplayBuilder,
     ThumbnailBuilder,
 } from 'discord.js';
+import { logger } from '../utils/logger.js';
 
 // ============================ EDIT THESE ============================
 export const REVIEW_VOTE_ID = 'review_vote';
+
+/** Channel where reviews left through a closed ticket are posted (same card as /review). */
+export const TICKET_REVIEW_CHANNEL_ID = '1572073615560802426';
 
 /** Yellow side-bar color of the card (#FEDE00). */
 const ACCENT_COLOR = 0xFEDE00;
@@ -248,4 +252,71 @@ export function buildReviewMessage({ review, user, votes = { up: 0, down: 0 } })
         allowedMentions: { parse: [] }, // show the mention, but never ping anyone
         ...(files.length ? { files } : {}),
     };
+}
+
+
+// ---------- reviews that come from a closed ticket ----------
+/**
+ * Posts the customer review card in TICKET_REVIEW_CHANNEL_ID, or updates it if it was already posted.
+ * The designer is whoever claimed the ticket. Returns { reviewId, messageId } or null if it could not post.
+ *   existing: { reviewId, messageId } from an earlier call for the same ticket (used to update the card)
+ */
+export async function publishTicketReview({ client, guildId, userId, ticketData, rating, comment, existing }) {
+    const pool = client.db?.db?.pool;
+    if (!pool) {
+        logger.warn('Ticket review not posted: database unavailable');
+        return null;
+    }
+    await ensureReviewTables(pool);
+
+    const channel = await client.channels.fetch(TICKET_REVIEW_CHANNEL_ID).catch(() => null);
+    if (!channel || typeof channel.send !== 'function') {
+        logger.warn(`Ticket review not posted: cannot access channel ${TICKET_REVIEW_CHANNEL_ID}`);
+        return null;
+    }
+
+    const designer = ticketData.claimedBy ? `<@${ticketData.claimedBy}>` : 'Not assigned';
+    const reviewText = comment?.trim() || 'No written review.';
+    const user = await fetchReviewer(client, userId);
+
+    // Already posted: update the text (for example when a comment is added after the stars).
+    if (existing?.reviewId) {
+        await pool.query(
+            `UPDATE meraki_reviews SET review = $1, designer = $2 WHERE id = $3`,
+            [reviewText, designer, existing.reviewId],
+        );
+        const row = await getReview(pool, existing.reviewId);
+        const message = existing.messageId
+            ? await channel.messages.fetch(existing.messageId).catch(() => null)
+            : null;
+        if (row && message) {
+            const votes = await getVoteCounts(pool, row.id);
+            const { files, ...payload } = buildReviewMessage({ review: row, user, votes });
+            await message.edit({
+                ...payload,
+                attachments: [...message.attachments.values()].map((a) => ({ id: a.id })),
+            });
+            return existing;
+        }
+        // The card was deleted: post a fresh one below.
+    }
+
+    const result = await pool.query(
+        `INSERT INTO meraki_reviews (guild_id, user_id, rating, review, designer, channel_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, created_at`,
+        [guildId, userId, rating, reviewText, designer, channel.id],
+    );
+    const { id: reviewId, created_at: createdAt } = result.rows[0];
+
+    const message = await channel.send(
+        buildReviewMessage({
+            review: { id: reviewId, user_id: userId, rating, review: reviewText, designer, created_at: createdAt },
+            user,
+            votes: { up: 0, down: 0 },
+        }),
+    );
+    await pool.query(`UPDATE meraki_reviews SET message_id = $1 WHERE id = $2`, [message.id, reviewId]);
+
+    return { reviewId, messageId: message.id };
 }

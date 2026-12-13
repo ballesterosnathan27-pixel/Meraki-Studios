@@ -4,6 +4,7 @@ import { logger } from '../../../utils/logger.js';
 import { getColor } from '../../../config/bot.js';
 import { logTicketFeedback } from '../../../utils/ticket/ticketLogging.js';
 import { InteractionHelper } from '../../../utils/interactionHelper.js';
+import { publishTicketReview } from '../../../services/reviewService.js';
 
 const STAR_LABELS = {
     '1': '⭐ 1 — Poor',
@@ -90,13 +91,33 @@ const feedbackHandler = {
         const ratingLabel = STAR_LABELS[String(rating)] ?? `${rating} stars`;
 
         try {
+            // Keep a comment the customer may have written before choosing the stars.
             ticketData.feedback = {
+                ...ticketData.feedback,
                 rating,
                 submittedAt: new Date().toISOString(),
             };
             await saveTicketData(guildId, channelId, ticketData);
         } catch (err) {
             logger.error('ticketFeedback: failed to save feedback', { guildId, channelId, rating, error: err.message });
+        }
+
+        // Post the review card (same look as /review) in the review channel.
+        try {
+            const review = await publishTicketReview({
+                client: interaction.client,
+                guildId,
+                userId: interaction.user.id,
+                ticketData,
+                rating,
+                comment: ticketData.feedback?.comment,
+            });
+            if (review) {
+                ticketData.feedback = { ...ticketData.feedback, reviewId: review.reviewId, reviewMessageId: review.messageId };
+                await saveTicketData(guildId, channelId, ticketData);
+            }
+        } catch (err) {
+            logger.warn('ticketFeedback: failed to post the review', { guildId, channelId, error: err.message });
         }
 
         try {
@@ -118,7 +139,7 @@ const feedbackHandler = {
                     .setTitle('✅ Thanks for your feedback!')
                     .setDescription(`You rated your support experience **${ratingLabel}**.\n\nYour feedback has been recorded and helps us improve!`)
                     .setColor(getColor('success'))
-                    .setFooter({ text: 'Thank you for using our support system.' })
+                    .setFooter({ text: 'Thank you for choosing Meraki Studios.' })
                     .setTimestamp(),
             ],
             components: [],

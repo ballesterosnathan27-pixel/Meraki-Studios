@@ -19,13 +19,19 @@ export default {
         .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
         .setDMPermission(false)
         .addChannelOption((o) =>
-            o.setName('channel').setDescription('Where to post the panel.').addChannelTypes(ChannelType.GuildText).setRequired(true),
+            o.setName('channel').setDescription('Where to post the panel (leave empty to only change settings).').addChannelTypes(ChannelType.GuildText),
         )
         .addChannelOption((o) =>
             o.setName('category').setDescription('Category where new tickets are created.').addChannelTypes(ChannelType.GuildCategory),
         )
         .addChannelOption((o) =>
             o.setName('closed_category').setDescription('Category where closed tickets are moved.').addChannelTypes(ChannelType.GuildCategory),
+        )
+        .addChannelOption((o) =>
+            o.setName('logs_channel').setDescription('Channel for ticket logs and feedback.').addChannelTypes(ChannelType.GuildText),
+        )
+        .addChannelOption((o) =>
+            o.setName('transcript_channel').setDescription('Channel where ticket transcripts are sent.').addChannelTypes(ChannelType.GuildText),
         )
         .addRoleOption((o) => o.setName('staff_role').setDescription('Role that can see and manage tickets.'))
         .addIntegerOption((o) =>
@@ -38,6 +44,34 @@ export default {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         try {
             const picked = interaction.options.getChannel('channel');
+            const guildConfig = await getGuildConfig(client, interaction.guildId);
+
+            // Only overwrite the options you actually fill in, so re-running is safe.
+            const category = interaction.options.getChannel('category');
+            const closedCategory = interaction.options.getChannel('closed_category');
+            const logsChannel = interaction.options.getChannel('logs_channel');
+            const transcriptChannel = interaction.options.getChannel('transcript_channel');
+            const staffRole = interaction.options.getRole('staff_role');
+            const maxTickets = interaction.options.getInteger('max_tickets_per_user');
+            const dmOnClose = interaction.options.getBoolean('dm_on_close');
+            const saved = [];
+            if (category) { guildConfig.ticketCategoryId = category.id; saved.push(`Ticket category: ${category}`); }
+            if (closedCategory) { guildConfig.ticketClosedCategoryId = closedCategory.id; saved.push(`Closed category: ${closedCategory}`); }
+            if (logsChannel) { guildConfig.ticketLogsChannelId = logsChannel.id; saved.push(`Logs and feedback channel: ${logsChannel}`); }
+            if (transcriptChannel) { guildConfig.ticketTranscriptChannelId = transcriptChannel.id; saved.push(`Transcript channel: ${transcriptChannel}`); }
+            if (staffRole) { guildConfig.ticketStaffRoleId = staffRole.id; saved.push(`Staff role: ${staffRole}`); }
+            if (maxTickets) { guildConfig.maxTicketsPerUser = maxTickets; saved.push(`Max tickets per user: ${maxTickets}`); }
+            if (dmOnClose !== null) { guildConfig.dmOnClose = dmOnClose; saved.push(`DM on close: ${dmOnClose ? 'on' : 'off'}`); }
+
+            // No channel given: just save the settings.
+            if (!picked) {
+                if (!saved.length) {
+                    return interaction.editReply({ content: 'Nothing to change. Pick a `channel` to post the panel, or fill in a setting.' });
+                }
+                await setGuildConfig(client, interaction.guildId, guildConfig);
+                return interaction.editReply({ content: `Saved:\n${saved.map((line) => `- ${line}`).join('\n')}` });
+            }
+
             const channel = await interaction.guild.channels.fetch(picked.id).catch(() => null);
 
             // Check the bot's permissions first so a failure says exactly what is missing.
@@ -50,20 +84,6 @@ export default {
                         `Open the channel settings > Permissions, add the bot's role (Meraki Studios) and allow those permissions, then run the command again.`,
                 });
             }
-
-            const guildConfig = await getGuildConfig(client, interaction.guildId);
-
-            // Only overwrite the options you actually fill in, so re-running is safe.
-            const category = interaction.options.getChannel('category');
-            const closedCategory = interaction.options.getChannel('closed_category');
-            const staffRole = interaction.options.getRole('staff_role');
-            const maxTickets = interaction.options.getInteger('max_tickets_per_user');
-            const dmOnClose = interaction.options.getBoolean('dm_on_close');
-            if (category) guildConfig.ticketCategoryId = category.id;
-            if (closedCategory) guildConfig.ticketClosedCategoryId = closedCategory.id;
-            if (staffRole) guildConfig.ticketStaffRoleId = staffRole.id;
-            if (maxTickets) guildConfig.maxTicketsPerUser = maxTickets;
-            if (dmOnClose !== null) guildConfig.dmOnClose = dmOnClose;
 
             const payload = buildPanelPayload();
 
