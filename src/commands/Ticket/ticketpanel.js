@@ -68,14 +68,23 @@ export default {
             const payload = buildPanelPayload();
 
             // Re-running the command updates the existing panel instead of posting a second one.
+            // If the old panel can't be edited (deleted, or not the same kind of message), post a fresh one.
             let message = null;
+            let old = null;
             if (guildConfig.ticketPanelChannelId === channel.id && guildConfig.ticketPanelMessageId) {
-                const old = await channel.messages.fetch(guildConfig.ticketPanelMessageId).catch(() => null);
+                old = await channel.messages.fetch(guildConfig.ticketPanelMessageId).catch(() => null);
                 if (old?.flags?.has(MessageFlags.IsComponentsV2)) {
-                    message = await old.edit({ ...payload, attachments: [] });
+                    try {
+                        message = await old.edit({ ...payload, attachments: [] });
+                    } catch (error) {
+                        logger.warn('Could not edit the old ticket panel, posting a new one', { error: error.message });
+                    }
                 }
             }
-            if (!message) message = await channel.send(payload);
+            if (!message) {
+                message = await channel.send(payload);
+                if (old) await old.delete().catch(() => {});
+            }
 
             guildConfig.ticketPanelChannelId = channel.id;
             guildConfig.ticketPanelMessageId = message.id;
