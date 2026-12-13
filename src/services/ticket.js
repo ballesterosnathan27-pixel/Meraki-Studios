@@ -19,6 +19,7 @@ import { createError, ErrorTypes } from '../utils/errorHandler.js';
 import { ensureTypedServiceError, wrapServiceBoundary } from '../utils/serviceErrorBoundary.js';
 import { PRIORITY_MAP } from '../utils/helpers.js';
 import { buildOrderWelcomePayload } from './ticketPanel.js';
+import { buildSurveyPayload } from '../utils/ticket/ticketSurvey.js';
 const TICKET_DELETE_DELAY_MS = 60000;
 const TICKET_DELETE_DELAY_SECONDS = Math.floor(TICKET_DELETE_DELAY_MS / 1000);
 const TICKET_SERVICE = 'ticketService';
@@ -272,32 +273,13 @@ export async function closeTicket(channel, closer, reason = 'No reason provided'
           await ticketCreator.send({ embeds: [dmEmbed] });
 
           try {
-            const feedbackEmbed = createEmbed({
-              title: '⭐ How was your support experience?',
-              description: `We'd love to know how we did with **${channel.name}**.\nSelect a rating below — it only takes a second!`,
-              color: '#F1C40F',
-              footer: { text: 'Your feedback helps us improve.' },
-            });
-
-            const base = `ticket_feedback:${channel.guild.id}:${channel.id}`;
-            const starsRow = new ActionRowBuilder().addComponents(
-              new ButtonBuilder().setCustomId(`${base}:1`).setLabel('⭐ 1').setStyle(ButtonStyle.Secondary),
-              new ButtonBuilder().setCustomId(`${base}:2`).setLabel('⭐ 2').setStyle(ButtonStyle.Secondary),
-              new ButtonBuilder().setCustomId(`${base}:3`).setLabel('⭐ 3').setStyle(ButtonStyle.Secondary),
-              new ButtonBuilder().setCustomId(`${base}:4`).setLabel('⭐ 4').setStyle(ButtonStyle.Secondary),
-              new ButtonBuilder().setCustomId(`${base}:5`).setLabel('⭐ 5').setStyle(ButtonStyle.Primary),
+            await ticketCreator.send(
+              buildSurveyPayload({
+                guildId: channel.guild.id,
+                channelId: channel.id,
+                description: `We'd love to know how we did with **${channel.name}**.\nSelect a rating, add a comment if you'd like, then press **Submit Review**.`,
+              }),
             );
-            const commentRow = new ActionRowBuilder().addComponents(
-              new ButtonBuilder()
-                .setCustomId(`ticket_feedback_comment:${channel.guild.id}:${channel.id}`)
-                .setLabel('✍️ Add Comment')
-                .setStyle(ButtonStyle.Secondary),
-            );
-
-            await ticketCreator.send({
-              embeds: [feedbackEmbed],
-              components: [starsRow, commentRow],
-            });
           } catch (feedbackError) {
             logger.warn(`Could not send feedback survey to ticket creator ${ticketData.userId}: ${feedbackError.message}`);
           }

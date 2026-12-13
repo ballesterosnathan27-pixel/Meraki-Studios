@@ -2,17 +2,14 @@ import { EmbedBuilder, MessageFlags } from 'discord.js';
 import { getTicketData, saveTicketData } from '../../../utils/database.js';
 import { logger } from '../../../utils/logger.js';
 import { getColor } from '../../../config/bot.js';
-import { logTicketFeedback } from '../../../utils/ticket/ticketLogging.js';
 import { InteractionHelper } from '../../../utils/interactionHelper.js';
-import { publishTicketReview } from '../../../services/reviewService.js';
+import { buildSurveyPayload, surveyBaseDescription } from '../../../utils/ticket/ticketSurvey.js';
 
-function buildEmbed(title, description, color) {
-    return new EmbedBuilder()
-        .setTitle(title)
-        .setDescription(description)
-        .setColor(color);
+function buildEmbed(title, description, colorName) {
+    return new EmbedBuilder().setTitle(title).setDescription(description).setColor(getColor(colorName));
 }
 
+// The comment is only saved here. It is sent together with the stars when "Submit Review" is pressed.
 export default {
     name: 'ticket_feedback_comment_modal',
 
@@ -21,11 +18,7 @@ export default {
 
         if (!guildId || !channelId) {
             await InteractionHelper.safeReply(interaction, {
-                embeds: [buildEmbed(
-                    '⚠️ Invalid Feedback Submission',
-                    'This feedback form appears to be malformed.',
-                    getColor('error'),
-                )],
+                embeds: [buildEmbed('⚠️ Invalid Feedback Submission', 'This feedback form appears to be malformed.', 'error')],
                 flags: MessageFlags.Ephemeral,
             });
             return;
@@ -34,20 +27,20 @@ export default {
         const comment = interaction.fields.getTextInputValue('feedback_comment')?.trim();
         if (!comment) {
             await InteractionHelper.safeReply(interaction, {
-                embeds: [buildEmbed(
-                    '⚠️ Empty Feedback',
-                    'Please enter a comment before submitting your feedback.',
-                    getColor('warning'),
-                )],
+                embeds: [buildEmbed('⚠️ Empty Feedback', 'Please enter a comment before saving.', 'warning')],
                 flags: MessageFlags.Ephemeral,
             });
             return;
         }
 
-        const deferred = await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
-        if (!deferred) {
-            return;
-        }
+        // Update the survey message in place when the form was opened from it.
+        const fromMessage = interaction.isFromMessage?.() ?? false;
+        const acknowledged = fromMessage
+            ? await interaction.deferUpdate().then(() => true).catch(() => false)
+            : await InteractionHelper.safeDefer(interaction, { flags: MessageFlags.Ephemeral });
+        if (!acknowledged) return;
+
+        const reply = (options) => InteractionHelper.safeEditReply(interaction, options);
 
         let ticketData;
         try {
@@ -57,87 +50,39 @@ export default {
         }
 
         if (!ticketData) {
-            await InteractionHelper.safeEditReply(interaction, {
-                embeds: [buildEmbed(
-                    '⚠️ Ticket Not Found',
-                    'Could not find the ticket associated with this feedback.',
-                    getColor('error'),
-                )],
-            });
+            await reply({ embeds: [buildEmbed('⚠️ Ticket Not Found', 'Could not find the ticket associated with this feedback.', 'error')], components: [] });
             return;
         }
-
         if (interaction.user.id !== ticketData.userId) {
-            await InteractionHelper.safeEditReply(interaction, {
-                embeds: [buildEmbed(
-                    '❌ Not Allowed',
-                    'Only the ticket creator can submit feedback for this ticket.',
-                    getColor('error'),
-                )],
-            });
+            await reply({ embeds: [buildEmbed('❌ Not Allowed', 'Only the ticket creator can submit feedback for this ticket.', 'error')], components: [] });
+            return;
+        }
+        if (ticketData.feedback?.rating) {
+            await reply({ embeds: [buildEmbed('✅ Already Submitted', 'Your review for this ticket was already submitted. Thank you!', 'success')], components: [] });
             return;
         }
 
-        ticketData.feedback = {
-            ...ticketData.feedback,
-            comment,
-            commentSubmittedAt: new Date().toISOString(),
-        };
-
+        ticketData.feedback = { ...ticketData.feedback, comment, commentSavedAt: new Date().toISOString() };
         try {
             await saveTicketData(guildId, channelId, ticketData);
         } catch (err) {
-            logger.error('ticketFeedbackComment: failed to save feedback', { guildId, channelId, error: err.message });
+            logger.error('ticketFeedbackComment: failed to save comment', { guildId, channelId, error: err.message });
         }
 
-        // Add the written review to the review card. If the stars were not chosen yet, the card is
-        // posted when they are, and it will include this comment.
-        if (ticketData.feedback?.rating) {
-            try {
-                const review = await publishTicketReview({
-                    client: interaction.client,
+        if (fromMessage) {
+            await reply(
+                buildSurveyPayload({
                     guildId,
-                    userId: interaction.user.id,
-                    ticketData,
-                    rating: ticketData.feedback.rating,
+                    channelId,
+                    description: surveyBaseDescription(interaction.message.embeds[0]?.description),
+                    pendingRating: ticketData.feedback.pendingRating ?? null,
                     comment,
-                    existing: { reviewId: ticketData.feedback.reviewId, messageId: ticketData.feedback.reviewMessageId },
-                });
-                if (review) {
-                    ticketData.feedback = { ...ticketData.feedback, reviewId: review.reviewId, reviewMessageId: review.messageId };
-                    await saveTicketData(guildId, channelId, ticketData);
-                }
-            } catch (err) {
-                logger.warn('ticketFeedbackComment: failed to update the review', { guildId, channelId, error: err.message });
-            }
-        }
-
-        try {
-            await logTicketFeedback({
-                client: interaction.client,
-                guildId,
-                ticketNumber: ticketData.id,
-                ticketChannelId: channelId,
-                userId: interaction.user.id,
-                rating: ticketData.feedback?.rating ?? null,
-                comment,
+                }),
+            );
+        } else {
+            await reply({
+                embeds: [buildEmbed('✅ Comment Saved', 'Your comment was saved. Press **Submit Review** on the survey to send it.', 'success')],
             });
-        } catch (err) {
-            logger.warn('ticketFeedbackComment: failed to send log', { guildId, channelId, error: err.message });
         }
-
-        await InteractionHelper.safeEditReply(interaction, {
-            embeds: [buildEmbed(
-                '✅ Feedback Submitted',
-                'Your written feedback has been recorded. Thank you for helping us improve!',
-                getColor('success'),
-            )],
-        });
-
-        logger.info('Ticket feedback comment submitted', {
-            guildId,
-            channelId,
-            userId: interaction.user.id,
-        });
     },
 };
