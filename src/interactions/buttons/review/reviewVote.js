@@ -11,8 +11,6 @@ import {
 } from '../../../services/reviewService.js';
 
 // Handles the up / down buttons under a customer review (customId: review_vote:<up|down>:<reviewId>).
-// DEBUG build: it tells you which step failed and why. Once voting works, the "DEBUG" detail
-// in the error reply can be removed.
 export default {
     name: REVIEW_VOTE_ID,
 
@@ -34,6 +32,7 @@ export default {
             });
         }
 
+        // Acknowledge right away so the button never shows "interaction failed".
         await interaction.deferUpdate();
 
         let stage = 'start';
@@ -59,19 +58,17 @@ export default {
             stage = 'fetch reviewer';
             const user = await fetchReviewer(client, review.user_id);
 
-            stage = 'build card';
-            const { files, ...message } = buildReviewMessage({ review, user, votes });
-
+            // Discord does not list the card's banner/footer images on the message, so they
+            // are re-uploaded on every edit (files) and the old attachment list is cleared.
             stage = 'edit message';
             await interaction.message.edit({
-                ...message,
-                attachments: [...interaction.message.attachments.values()].map(a => ({ id: a.id })),
+                ...buildReviewMessage({ review, user, votes }),
+                attachments: [],
             });
         } catch (error) {
-            console.error(`[review_vote] FAILED at "${stage}":`, error);
             logger.error(`review_vote failed at "${stage}": ${error?.message}`, error);
             await interaction.followUp({
-                content: `Your vote could not be saved. Please try again.\n-# DEBUG — failed at **${stage}**: \`${String(error?.message ?? error).slice(0, 300)}\``,
+                content: 'Your vote could not be saved. Please try again.',
                 flags: MessageFlags.Ephemeral,
             }).catch(() => {});
         }

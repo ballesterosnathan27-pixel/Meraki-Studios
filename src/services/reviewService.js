@@ -291,10 +291,10 @@ export async function publishTicketReview({ client, guildId, userId, ticketData,
             : null;
         if (row && message) {
             const votes = await getVoteCounts(pool, row.id);
-            const { files, ...payload } = buildReviewMessage({ review: row, user, votes });
+            // The card's images are re-uploaded on every edit (Discord does not list them on the message).
             await message.edit({
-                ...payload,
-                attachments: [...message.attachments.values()].map((a) => ({ id: a.id })),
+                ...buildReviewMessage({ review: row, user, votes }),
+                attachments: [],
             });
             return existing;
         }
