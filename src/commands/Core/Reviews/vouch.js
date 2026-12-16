@@ -16,6 +16,24 @@ function memberHasRole(member, roleId) {
         : Boolean(member.roles.cache?.has(roleId));
 }
 
+
+// Cached list of members that have the designer role (refreshed every 60 seconds).
+let designerCache = { guildId: null, at: 0, members: [] };
+
+async function getDesigners(guild) {
+    const fresh = designerCache.guildId === guild.id && Date.now() - designerCache.at < 60_000;
+    if (!fresh) {
+        await guild.members.fetch().catch(() => null);
+        const role = guild.roles.cache.get(DESIGNER_ROLE_ID);
+        designerCache = {
+            guildId: guild.id,
+            at: Date.now(),
+            members: role ? [...role.members.values()].filter(m => !m.user.bot) : [],
+        };
+    }
+    return designerCache.members;
+}
+
 export default {
     data: new SlashCommandBuilder()
         .setName('review')
@@ -36,12 +54,13 @@ export default {
                 )
         )
 
-        // Ping the designer: this is a member picker, and the person must have the designer role.
-        .addUserOption(option =>
+        // Designer: a dropdown that only lists members who have the designer role.
+        .addStringOption(option =>
             option
                 .setName('designer')
-                .setDescription('Name of the designer who handled your order')
+                .setDescription('Pick the designer who handled your order')
                 .setRequired(true)
+                .setAutocomplete(true)
         )
 
         .addStringOption(option =>
@@ -51,6 +70,31 @@ export default {
                 .setRequired(true)
                 .setMaxLength(1000)
         ),
+
+    // Shows only members with the designer role while the customer types.
+    async autocomplete(interaction) {
+        try {
+            if (!interaction.guild) return await interaction.respond([]);
+
+            const query = interaction.options.getFocused().toLowerCase();
+            const designers = await getDesigners(interaction.guild);
+
+            const choices = designers
+                .filter(m =>
+                    m.displayName.toLowerCase().includes(query) ||
+                    m.user.username.toLowerCase().includes(query))
+                .sort((a, b) => a.displayName.localeCompare(b.displayName))
+                .slice(0, 25)
+                .map(m => ({
+                    name: `${m.displayName} (@${m.user.username})`.slice(0, 100),
+                    value: m.id,
+                }));
+
+            await interaction.respond(choices);
+        } catch {
+            await interaction.respond([]).catch(() => {});
+        }
+    },
 
     async execute(interaction) {
         await interaction.deferReply({
@@ -77,14 +121,17 @@ export default {
             }
 
             // The designer must be a member of this server who has the designer role.
-            const designerUser = interaction.options.getUser('designer', true);
-            let designerMember = interaction.options.getMember('designer');
+            const designerId = interaction.options.getString('designer', true).trim();
 
-            if (!designerMember) {
-                designerMember = await interaction.guild.members
-                    .fetch(designerUser.id)
-                    .catch(() => null);
+            if (!/^\d{15,25}$/.test(designerId)) {
+                return interaction.editReply({
+                    content: 'Please pick the designer from the list that appears when you click the designer option.',
+                });
             }
+
+            const designerMember = await interaction.guild.members
+                .fetch(designerId)
+                .catch(() => null);
 
             if (!memberHasRole(designerMember, DESIGNER_ROLE_ID)) {
                 return interaction.editReply({
@@ -95,7 +142,7 @@ export default {
             await ensureReviewTables(pool);
 
             const rating = interaction.options.getInteger('rating', true);
-            const designer = `<@${designerUser.id}>`;
+            const designer = `<@${designerId}>`;
             const review = interaction.options.getString('review', true);
 
             const result = await pool.query(
