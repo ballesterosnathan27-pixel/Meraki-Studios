@@ -11,12 +11,13 @@ import {
 } from '../../../services/reviewService.js';
 
 // Handles the up / down buttons under a customer review (customId: review_vote:<up|down>:<reviewId>).
+// DEBUG build: it tells you which step failed and why. Once voting works, the "DEBUG" detail
+// in the error reply can be removed.
 export default {
     name: REVIEW_VOTE_ID,
 
     async execute(interaction, client, args = []) {
         const [direction, reviewId] = args;
-        logger.info(`review_vote clicked: ${interaction.customId} by ${interaction.user.id}`);
 
         if (!['up', 'down'].includes(direction) || !/^\d+$/.test(reviewId ?? '')) {
             return await interaction.reply({
@@ -35,9 +36,12 @@ export default {
 
         await interaction.deferUpdate();
 
+        let stage = 'start';
         try {
+            stage = 'ensure tables';
             await ensureReviewTables(pool);
 
+            stage = 'load review';
             const review = await getReview(pool, reviewId);
             if (!review) {
                 return await interaction.followUp({
@@ -46,22 +50,28 @@ export default {
                 });
             }
 
+            stage = 'save vote';
             await castVote(pool, reviewId, interaction.user.id, direction);
 
+            stage = 'count votes';
             const votes = await getVoteCounts(pool, reviewId);
+
+            stage = 'fetch reviewer';
             const user = await fetchReviewer(client, review.user_id);
 
+            stage = 'build card';
             const { files, ...message } = buildReviewMessage({ review, user, votes });
 
+            stage = 'edit message';
             await interaction.message.edit({
                 ...message,
                 attachments: [...interaction.message.attachments.values()].map(a => ({ id: a.id })),
             });
         } catch (error) {
-            // Without this, a failure here is silent and the button just looks dead.
-            logger.error('review_vote failed:', error);
+            console.error(`[review_vote] FAILED at "${stage}":`, error);
+            logger.error(`review_vote failed at "${stage}": ${error?.message}`, error);
             await interaction.followUp({
-                content: 'Your vote could not be saved. Please try again.',
+                content: `Your vote could not be saved. Please try again.\n-# DEBUG — failed at **${stage}**: \`${String(error?.message ?? error).slice(0, 300)}\``,
                 flags: MessageFlags.Ephemeral,
             }).catch(() => {});
         }
