@@ -31,6 +31,15 @@ const BANNERS = {
         file: 'order-banner.png',
         url: 'https://media.discordapp.net/attachments/1571886706167119953/1574419755413012500/meraki_studios_order_here_banner.png?ex=6b176068&is=6b160ee8&hm=f7da86b6c7ec19316c59346f584495ec9d7a9c456cdde1ac82432695c042c0a5&format=webp&quality=lossless&width=1024&height=326',
     },
+    // Banners of the public Order Here panel only.
+    panelTop: {
+        file: 'panel-banner.png',
+        url: 'https://media.discordapp.net/attachments/1571886706167119953/1582699803899465819/order_here.png?ex=6b23b38e&is=6b22620e&hm=65eef56e61c0726366fc4c18412a4cf9316604ad333d7cc330e2b85c57ee1876&format=webp&quality=lossless&width=3072&height=976',
+    },
+    panelFooter: {
+        file: 'panel-footer.gif',
+        url: 'https://media.discordapp.net/attachments/1571886706167119953/1572110992803111022/meraki_banner_blue_2500x100.gif?ex=6b236975&is=6b2217f5&hm=e486a478706f9c97c0fe3e83fd3b8fb84f4d9f3c2acb429cec8dceead2468cbe',
+    },
     terms: {
         file: 'terms-banner.png',
         url: 'https://cdn.discordapp.com/attachments/1571886706167119953/1572153495073726464/meraki_studios_terms_of_service_banner.png?ex=6b17b38a&is=6b16620a&hm=98db6b5b9d7176af4e1fb8537cb9eb71ed6d72a4f3c619158e897661df7006d0',
@@ -123,8 +132,8 @@ function buildColumns(columns) {
 
 /** The public panel. */
 export function buildPanelPayload() {
-    const order = loadBanner(BANNERS.order);
-    const footer = loadBanner(BANNERS.footer);
+    const order = loadBanner(BANNERS.panelTop);
+    const footer = loadBanner(BANNERS.panelFooter);
 
     // Blank line before "What We Offer :", then the three columns as plain text.
     const text = [
